@@ -29,11 +29,6 @@ shared primitives rather than one-off styles.
 
 ## refs/
 
-Read-only clones for pattern lookup (gitignored):
-
-- `refs/my-translator` — audio capture per-platform, PCM batching,
-  pluggable translation engines.
-- `refs/minutes` — MCP tool surface, frontmatter schema, cursor-based
-  JSONL live reads.
-- `refs/meetily` — local STT pipeline, chunking, diarization.
-- `refs/modelcontextprotocol-go-sdk` — external MCP server.
+Read-only clones for pattern lookup (gitignored). See
+[refs/README.md](refs/README.md) for what each one is for and its licence
+terms.
