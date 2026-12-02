@@ -708,7 +708,7 @@ func newEngine(name string, cfg *config.Config) (stt.StreamEngine, error) {
 
 func (s *Server) handleGetMeeting(w http.ResponseWriter, r *http.Request) {
 	m, err := s.surface.GetMeeting(r.PathValue("id"))
-	respond(w, m, err)
+	s.respondMeeting(w, m, err)
 }
 
 func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request) {
@@ -839,7 +839,7 @@ func (s *Server) handleUpdateMeeting(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	m, err := s.surface.GetMeeting(id)
-	respond(w, m, err)
+	s.respondMeeting(w, m, err)
 }
 
 // respondInputErr answers a store error, or a 400 for a value the store
@@ -965,7 +965,7 @@ func (s *Server) handleSetActionItemStatus(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	m, err := s.surface.GetMeeting(id)
-	respond(w, m, err)
+	s.respondMeeting(w, m, err)
 }
 
 // respondSummaryErr answers a classified summary failure as
@@ -1480,6 +1480,27 @@ func respond(w http.ResponseWriter, v any, err error) {
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+// meetingResponse adds computed, never-persisted per-machine fields to
+// a single-meeting JSON response. List responses keep plain Meetings so
+// listing doesn't stat audio files per meeting.
+type meetingResponse struct {
+	*meeting.Meeting
+	HasAudio bool `json:"has_audio"`
+}
+
+func (s *Server) meetingWithAudio(m *meeting.Meeting) meetingResponse {
+	_, err := s.surface.Store().AudioPath(m.ID)
+	return meetingResponse{Meeting: m, HasAudio: err == nil}
+}
+
+func (s *Server) respondMeeting(w http.ResponseWriter, m *meeting.Meeting, err error) {
+	if err != nil {
+		respondErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.meetingWithAudio(m))
 }
 
 func respondErr(w http.ResponseWriter, err error) {

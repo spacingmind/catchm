@@ -71,6 +71,10 @@ export interface Meeting {
   guests?: Guest[]
   /** The speaker key the user said is them. */
   me?: string
+  /** Computed on single-meeting responses: whether this computer holds the
+   *  audio recording. Absent on list rows and older servers (treat undefined
+   *  as true). Never persisted or synced. */
+  has_audio?: boolean
 }
 
 /**

@@ -440,7 +440,9 @@ func TestRefineEndpoint(t *testing.T) {
 	if err := store.End(m.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	w = do(t, s, "POST", "/api/meetings/"+m.ID+"/refine", "")
+	// Re-transcribing needs the recording; summarizing alone doesn't
+	// (see TestRefineWithoutAudioSummarizesTranscript).
+	w = do(t, s, "POST", "/api/meetings/"+m.ID+"/refine", `{"engine":"soniox"}`)
 	if w.Code != http.StatusConflict {
 		t.Fatalf("no audio.wav: status = %d", w.Code)
 	}
@@ -1340,5 +1342,66 @@ func TestConfigProfileName(t *testing.T) {
 	decode(t, do(t, s, "GET", "/api/config", ""), &got)
 	if got.Profile.Name != "" {
 		t.Errorf("cleared name = %q", got.Profile.Name)
+	}
+}
+
+// TestMeetingHasAudio verifies that single-meeting responses compute
+// has_audio from the store (true when audio.* exists, false when absent),
+// preserve it across PATCH updates, omit it from the list endpoint, and
+// never persist it to meeting.md.
+func TestMeetingHasAudio(t *testing.T) {
+	s, store := newTestServer(t)
+	m, err := store.Start("Synced meeting", time.Now().UTC(), meeting.StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertHasAudio := func(method, path, body string, want bool) {
+		t.Helper()
+		w := do(t, s, method, path, body)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s %s: status = %d body = %s", method, path, w.Code, w.Body.String())
+		}
+		var v map[string]any
+		decode(t, w, &v)
+		got, ok := v["has_audio"].(bool)
+		if !ok || got != want {
+			t.Fatalf("%s %s: has_audio = %#v (present=%v), want %v", method, path, v["has_audio"], ok, want)
+		}
+	}
+
+	// Without any audio file on disk.
+	assertHasAudio("GET", "/api/meetings/"+m.ID, "", false)
+	assertHasAudio("PATCH", "/api/meetings/"+m.ID, `{"title":"Renamed"}`, false)
+
+	// List endpoint stays cheap and does not attach has_audio.
+	lw := do(t, s, "GET", "/api/meetings", "")
+	if lw.Code != http.StatusOK {
+		t.Fatalf("list: status = %d", lw.Code)
+	}
+	var list []map[string]any
+	decode(t, lw, &list)
+	if len(list) != 1 {
+		t.Fatalf("list len = %d, want 1", len(list))
+	}
+	if _, exists := list[0]["has_audio"]; exists {
+		t.Fatalf("list unexpectedly included has_audio: %v", list[0]["has_audio"])
+	}
+
+	// Once an audio file is present, has_audio becomes true.
+	audioFile := filepath.Join(store.Root(), m.ID, "audio.wav")
+	if err := os.WriteFile(audioFile, []byte("RIFF"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assertHasAudio("GET", "/api/meetings/"+m.ID, "", true)
+	assertHasAudio("PATCH", "/api/meetings/"+m.ID, `{"title":"Renamed again"}`, true)
+
+	// Never written to meeting.md frontmatter.
+	doc, err := os.ReadFile(filepath.Join(store.Root(), m.ID, "meeting.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(doc), "has_audio") {
+		t.Fatalf("meeting.md must not persist has_audio:\n%s", doc)
 	}
 }

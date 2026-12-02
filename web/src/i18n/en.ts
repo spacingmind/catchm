@@ -1212,7 +1212,7 @@ export const en = {
     refineFailed: "CatchM couldn’t write the summary this time. Try again in a moment.",
     refineGone: "This meeting no longer exists. Go back to your meetings.",
     refineStillRecording: "This meeting is still recording. End it first, then create the summary.",
-    refineNoAudio: "This meeting has no saved recording, so a summary can’t be created.",
+    refineNoAudio: "This meeting has no saved recording (recordings stay on the computer that made them), so it can’t be re-transcribed.",
     refineWhisperDown:
       "Transcription on this computer (the Whisper server) isn’t responding. Check Settings → Transcription, then try again.",
     refineGeneric: "Couldn’t create the summary: {{reason}} Try again.",
@@ -1245,6 +1245,7 @@ export const en = {
     exportFailed: "Couldn’t export the meeting: {{error}}",
     improveButton: "Improve with {{provider}}",
     improveDesc: "Adds who said what (speaker names) and a more accurate transcript, then rewrites the summary.",
+    improveNoAudio: "No audio on this computer. Recordings stay on the computer that made them.",
     improved: "Transcript improved with {{provider}}.",
     improvedSkipped: "Transcript improved with {{provider}}. The summary wasn’t rewritten: {{reason}}",
     creatingNewSummary: "Creating a new summary. This takes a few minutes, so keep this page open.",
