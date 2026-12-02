@@ -38,11 +38,16 @@ func Refine(ctx context.Context, store *meeting.Store, id string, engine stt.Bat
 	if err != nil {
 		return err
 	}
+	if engine == nil {
+		// none: no re-transcription, no v2 write, so no audio needed
+		// (a synced meeting has its transcript but not its recording).
+		if m.EndedAt == nil {
+			return ErrMeetingActive
+		}
+		return nil
+	}
 	if err := checkRefinable(store, m); err != nil {
 		return err
-	}
-	if engine == nil {
-		return nil // none: no re-transcription, no v2 write
 	}
 	audioPath, err := store.AudioPath(id)
 	if err != nil {
@@ -90,15 +95,29 @@ func Refine(ctx context.Context, store *meeting.Store, id string, engine stt.Bat
 	return store.WriteBatchTranscript(id, us)
 }
 
-// CheckRefinable reports whether meeting id can be refined now: it
-// exists (meeting.ErrNotFound), has ended (ErrMeetingActive) and has an
-// audio recording (ErrNoAudio). Refine runs the same check.
+// CheckRefinable reports whether meeting id can be re-transcribed now:
+// it exists (meeting.ErrNotFound), has ended (ErrMeetingActive) and has
+// an audio recording (ErrNoAudio). Refine runs the same check for a
+// real engine; the "none" engine only needs the meeting to have ended.
 func CheckRefinable(store *meeting.Store, id string) error {
 	m, err := store.Get(id)
 	if err != nil {
 		return err
 	}
 	return checkRefinable(store, m)
+}
+
+// CheckSummarizable reports whether meeting id can be summarized from
+// its existing transcript: it exists and has ended. No audio needed.
+func CheckSummarizable(store *meeting.Store, id string) error {
+	m, err := store.Get(id)
+	if err != nil {
+		return err
+	}
+	if m.EndedAt == nil {
+		return ErrMeetingActive
+	}
+	return nil
 }
 
 func checkRefinable(store *meeting.Store, m *meeting.Meeting) error {

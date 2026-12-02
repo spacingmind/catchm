@@ -178,10 +178,20 @@ func (s *Server) handleRefine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A meeting that can't be refined answers that first, before any
-	// summary readiness probe.
+	// summary readiness probe. A meeting without audio (synced from
+	// another computer, whose recording doesn't sync) can still be
+	// summarized from its transcript: only an explicit re-transcribe
+	// (Improve) needs the recording.
 	if err := batch.CheckRefinable(s.surface.Store(), id); err != nil {
-		respondRefineErr(w, err)
-		return
+		if !errors.Is(err, batch.ErrNoAudio) || (req.Engine != "" && req.Engine != "auto" && req.Engine != "none") {
+			respondRefineErr(w, err)
+			return
+		}
+		if err := batch.CheckSummarizable(s.surface.Store(), id); err != nil {
+			respondRefineErr(w, err)
+			return
+		}
+		req.Engine = "none"
 	}
 	var translator translate.Translator
 	if m.TranslateTo != "" {
@@ -237,15 +247,19 @@ func (s *Server) handleRefine(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	m, err = s.surface.GetMeeting(id)
-	if err != nil || skipped == "" {
-		respond(w, m, err)
+	if err != nil {
+		respondErr(w, err)
+		return
+	}
+	if skipped == "" {
+		writeJSON(w, http.StatusOK, s.meetingWithAudio(m))
 		return
 	}
 	// The meeting JSON plus why the summary wasn't rewritten.
 	writeJSON(w, http.StatusOK, struct {
-		*meeting.Meeting
+		meetingResponse
 		SummarySkipped string `json:"summary_skipped"`
-	}{m, skipped})
+	}{s.meetingWithAudio(m), skipped})
 }
 
 // importMaxBodyBytes caps POST /api/meetings/import at 1 GiB. A var so
@@ -492,7 +506,7 @@ func (s *Server) handleImportMeeting(w http.ResponseWriter, r *http.Request) {
 	}
 
 	m, err = s.surface.GetMeeting(m.ID)
-	respond(w, m, err)
+	s.respondMeeting(w, m, err)
 }
 
 // rejectImport answers an import rejected mid-upload. It drains the

@@ -65,6 +65,10 @@ func TestRefineRequiresEndedMeetingWithAudio(t *testing.T) {
 	if err := Refine(context.Background(), s, m.ID, fakeBatchEngine{}, nil); !errors.Is(err, ErrNoAudio) {
 		t.Fatalf("err = %v, want ErrNoAudio", err)
 	}
+	// No engine ("none") summarizes the transcript: no audio needed.
+	if err := Refine(context.Background(), s, m.ID, nil, nil); err != nil {
+		t.Fatalf("none engine without audio: %v", err)
+	}
 
 	audioPath := filepath.Join(s.Root(), m.ID, "audio.wav")
 	if err := os.WriteFile(audioPath, []byte("fake wav bytes"), 0o600); err != nil {
