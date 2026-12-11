@@ -67,7 +67,6 @@ func (e *SonioxEngine) SupportsTranslation() bool { return true }
 // not backed by any config field), and "stt-rt-v5" is the model a real
 // client currently uses (v4 was an unverified guess).
 type sonioxConfig struct {
-	APIKey                       string             `json:"api_key"`
 	Model                        string             `json:"model"`
 	AudioFormat                  string             `json:"audio_format"`
 	SampleRate                   int                `json:"sample_rate"`
@@ -116,9 +115,11 @@ func (e *SonioxEngine) Stream(ctx context.Context, opts Options) (chan<- PCM, <-
 		return nil, nil, fmt.Errorf("soniox: connect: %w", err)
 	}
 
+	// The key travels with the connection (the Authorization header
+	// above), not in this frame: Soniox refuses connections that send it
+	// in the first message from 2027-01-15.
 	cfg := sonioxConfig{
-		APIKey: e.apiKey,
-		Model:  "stt-rt-v5",
+		Model: "stt-rt-v5",
 		// The pipeline streams raw headerless 16-bit LE mono PCM
 		// (see stt.PCM's doc comment), so audio_format must be the
 		// explicit pcm_s16le format rather than "auto" — Soniox

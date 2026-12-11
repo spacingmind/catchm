@@ -118,13 +118,13 @@ func TestSonioxTwoWayConfig(t *testing.T) {
 			t.Errorf("first frame type = %d, want text", mt)
 		}
 		var cfg struct {
-			APIKey                       string `json:"api_key"`
-			Model                        string `json:"model"`
-			AudioFormat                  string `json:"audio_format"`
-			SampleRate                   int    `json:"sample_rate"`
-			NumChannels                  int    `json:"num_channels"`
-			EnableLanguageIdentification bool   `json:"enable_language_identification"`
-			EnableSpeakerDiarization     bool   `json:"enable_speaker_diarization"`
+			APIKey                       *string `json:"api_key"`
+			Model                        string  `json:"model"`
+			AudioFormat                  string  `json:"audio_format"`
+			SampleRate                   int     `json:"sample_rate"`
+			NumChannels                  int     `json:"num_channels"`
+			EnableLanguageIdentification bool    `json:"enable_language_identification"`
+			EnableSpeakerDiarization     bool    `json:"enable_speaker_diarization"`
 			Translation                  struct {
 				Type      string `json:"type"`
 				LanguageA string `json:"language_a"`
@@ -135,8 +135,8 @@ func TestSonioxTwoWayConfig(t *testing.T) {
 			t.Errorf("config frame not valid json: %v (%q)", err, data)
 			return
 		}
-		if cfg.APIKey != "test-key" {
-			t.Errorf("api_key = %q, want %q", cfg.APIKey, "test-key")
+		if cfg.APIKey != nil {
+			t.Errorf("config frame carries api_key; the key belongs on the connection only")
 		}
 		if cfg.Model != "stt-rt-v5" {
 			t.Errorf("model = %q, want stt-rt-v5", cfg.Model)
