@@ -110,8 +110,9 @@ jobs:
         env:
           UPDATE_BASE_URL: ${{ vars.UPDATE_BASE_URL }}
         run: |
-          curl -sSL https://github.com/go-task/task/releases/latest/download/task_windows_amd64.zip -o task.zip
-          unzip -o task.zip task.exe
+          # The runner image no longer ships unzip; PowerShell always does.
+          curl -fsSL https://github.com/go-task/task/releases/latest/download/task_windows_amd64.zip -o task.zip
+          powershell -NoProfile -Command "Expand-Archive -Force -Path task.zip -DestinationPath ."
           ./task.exe desktop:release VERSION=${{ steps.ver.outputs.version }} UPDATE_BASE_URL="${UPDATE_BASE_URL}"
 
       - name: Compute checksum
