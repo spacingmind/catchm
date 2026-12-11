@@ -590,7 +590,7 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
   }
 
   const handleImprove = async () => {
-    if (improving || !improveEngine) return
+    if (improving || !improveEngine || meeting?.has_audio === false) return
     setImproving(true)
     setImproveError(null)
     try {
@@ -717,6 +717,8 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
     !isCloudEngine(meeting.engine) &&
     !isCloudEngine(meeting.refined_with) &&
     improveEngine !== null
+  // Undefined (list row before GET resolves, or older servers) means "has audio".
+  const hasAudio = meeting.has_audio !== false
   const improveProvider = improveEngine ? engineOptionName(improveEngine) : ""
   // The cloud engine that re-transcribed this meeting, if any.
   const refinedCloud = isCloudEngine(meeting.refined_with) ? meeting.refined_with : null
@@ -839,8 +841,10 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
           <Button
             variant="outline"
             size="sm"
+            disabled={!hasAudio}
             aria-describedby="improve-desc"
             onClick={() => {
+              if (!hasAudio) return
               setImproveError(null)
               setImproveOpen(true)
             }}
@@ -849,7 +853,7 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
             {t("meetingDetail.improveButton", { provider: improveProvider })}
           </Button>
           <p id="improve-desc" className="min-w-0 flex-1 text-sm text-muted-foreground">
-            {t("meetingDetail.improveDesc")}
+            {hasAudio ? t("meetingDetail.improveDesc") : t("meetingDetail.improveNoAudio")}
           </p>
         </div>
       )}

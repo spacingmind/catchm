@@ -226,6 +226,45 @@ func TestRefineExplicitNoneSummarizesLive(t *testing.T) {
 	}
 }
 
+// TestRefineWithoutAudioSummarizesTranscript: a meeting synced from
+// another computer has its transcript but no recording. Summary (auto
+// or "none") summarizes the transcript instead of failing with
+// no_audio; an explicit re-transcribe (Improve) still needs audio.
+func TestRefineWithoutAudioSummarizesTranscript(t *testing.T) {
+	s, store := newTestServer(t)
+	m := refinableMeeting(t, s, store)
+	if err := os.Remove(filepath.Join(store.Root(), m.ID, "audio.wav")); err != nil {
+		t.Fatal(err)
+	}
+	stubSummarizer(t, s, &fakeSummarizer{})
+	unreachableWhisper(s)
+	names := stubBatchEngineFor(s, nil)
+
+	for _, body := range []string{"", `{"engine":"auto"}`, `{"engine":"none"}`} {
+		w := do(t, s, "POST", "/api/meetings/"+m.ID+"/refine", body)
+		if w.Code != http.StatusOK {
+			t.Fatalf("body %q: status = %d body = %s", body, w.Code, w.Body.String())
+		}
+		var v map[string]any
+		decode(t, w, &v)
+		if has, ok := v["has_audio"].(bool); !ok || has {
+			t.Fatalf("body %q: has_audio = %#v (present=%v), want false", body, v["has_audio"], ok)
+		}
+	}
+	if len(*names) != 0 {
+		t.Fatalf("built engines for an audio-less meeting: %v", *names)
+	}
+	got, _ := store.Get(m.ID)
+	if !got.Refined {
+		t.Fatal("meeting not marked refined after summarizing")
+	}
+
+	w := do(t, s, "POST", "/api/meetings/"+m.ID+"/refine", `{"engine":"whisper"}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "no_audio") {
+		t.Fatalf("explicit engine without audio: status = %d body = %s", w.Code, w.Body.String())
+	}
+}
+
 // TestRefineNoneWithoutWhisperDependency proves the summary readiness
 // check no longer requires Whisper: with Whisper down, no Soniox key
 // and a ready summarizer, engine auto → none and the request succeeds.

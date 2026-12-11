@@ -920,7 +920,7 @@ export const vi: Messages = {
     refineFailed: "CatchM chưa viết được tóm tắt lần này. Hãy thử lại sau một lát.",
     refineGone: "Cuộc họp này không còn tồn tại. Hãy quay lại danh sách cuộc họp.",
     refineStillRecording: "Cuộc họp này vẫn đang được ghi. Hãy kết thúc trước, rồi tạo tóm tắt.",
-    refineNoAudio: "Cuộc họp này không có bản ghi đã lưu, nên không tạo được tóm tắt.",
+    refineNoAudio: "Cuộc họp này không có bản ghi âm đã lưu (bản ghi âm chỉ nằm trên máy đã ghi), nên không thể transcribe lại.",
     refineWhisperDown:
       "Chép lời trên máy này (máy chủ Whisper) không phản hồi. Hãy kiểm tra Cài đặt → Chép lời, rồi thử lại.",
     refineGeneric: "Không tạo được tóm tắt: {{reason}} Hãy thử lại.",
@@ -953,6 +953,7 @@ export const vi: Messages = {
     exportFailed: "Không xuất được cuộc họp: {{error}}",
     improveButton: "Cải thiện bằng {{provider}}",
     improveDesc: "Bổ sung ai nói gì (tên người nói) và bản chép lời chính xác hơn, rồi viết lại tóm tắt.",
+    improveNoAudio: "Máy này không có bản ghi âm. Bản ghi âm chỉ lưu trên máy đã ghi.",
     improved: "Đã cải thiện bản chép lời bằng {{provider}}.",
     improvedSkipped: "Đã cải thiện bản chép lời bằng {{provider}}. Tóm tắt không được viết lại: {{reason}}",
     creatingNewSummary: "Đang tạo tóm tắt mới. Việc này mất vài phút, hãy giữ mở trang này.",
