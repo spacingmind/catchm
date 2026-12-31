@@ -24,6 +24,9 @@ const (
 	// in-between state) or "reconnecting" (neither engine retries a
 	// dropped connection; Soniox's session simply ends).
 	EngineError EngineState = "error"
+	// EngineBehind means the engine works but gets audio faster than this
+	// computer can transcribe it (TinyASR), so the text runs late.
+	EngineBehind EngineState = "behind"
 )
 
 // EngineStatusReporter is implemented by StreamEngines that track a

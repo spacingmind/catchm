@@ -1,11 +1,17 @@
 version: "3"
 
+vars:
+  # Local builds include the TinyASR engine once `task tinyasr:lib` has
+  # built its library (it needs Rust); releases always do.
+  TINYASR_TAGS:
+    sh: test -f "{{.ROOT_DIR}}/internal/tinyasr/lib/libtinyasr.a" && echo "-tags tinyasr" || true
+
 tasks:
   build:
     desc: Build the catchm binary (always rebuilds the embedded web UI first)
     deps: [web:build]
     cmds:
-      - go build -buildvcs=false -o bin/catchm ./cmd/catchm
+      - go build -buildvcs=false {{.TINYASR_TAGS}} -o bin/catchm ./cmd/catchm
 
   web:install:
     desc: Install web/ dependencies
@@ -28,7 +34,14 @@ tasks:
   run:
     desc: Run the daemon
     cmds:
-      - go run ./cmd/catchm serve
+      - go run {{.TINYASR_TAGS}} ./cmd/catchm serve
+
+  tinyasr:lib:
+    desc: Build the native library of the TinyASR engine (needs Rust; optional for local builds)
+    status:
+      - grep -q "$(sed -n 's/^commit=//p' scripts/build-tinyasr.sh)" internal/tinyasr/lib/commit
+    cmds:
+      - bash scripts/build-tinyasr.sh
 
   test:
     desc: Run Go tests
@@ -59,7 +72,7 @@ tasks:
     deps: [web:build]
     dir: cmd/catchm-desktop
     cmds:
-      - wails dev -s -skipbindings
+      - wails dev -s -skipbindings {{.TINYASR_TAGS}}
 
   desktop:build:
     desc: >
@@ -69,7 +82,7 @@ tasks:
     deps: [web:build]
     dir: cmd/catchm-desktop
     cmds:
-      - wails build -s -skipbindings
+      - wails build -s -skipbindings {{.TINYASR_TAGS}}
 
   # M23/M24: release build of the desktop shell. VERSION stamps both the
   # running binary's version var (ldflags, compared against the latest
@@ -85,7 +98,7 @@ tasks:
   # required so a release build never ships with updates silently off.
   desktop:release:
     desc: Build a versioned desktop release (task desktop:release VERSION=1.2.3 UPDATE_BASE_URL=https://catchm-api.spacingmind.com/update)
-    deps: [web:build]
+    deps: [web:build, "tinyasr:lib"]
     dir: cmd/catchm-desktop
     preconditions:
       - sh: 'case "{{.VERSION}}" in v[0-9]*.[0-9]*.[0-9]*|[0-9]*.[0-9]*.[0-9]*) exit 0;; *) exit 1;; esac'
@@ -94,7 +107,7 @@ tasks:
         msg: "UPDATE_BASE_URL must be set (the update API root, e.g. https://catchm-api.spacingmind.com/update) — a release build must not ship with updates silently disabled"
     cmds:
       - 'sed -i -E ''s/"productVersion": "[^"]*"/"productVersion": "{{.VERSION}}"/'' wails.json'
-      - wails build -s -skipbindings -nsis -ldflags "-X main.version={{.VERSION}} -X main.updateBaseURL={{.UPDATE_BASE_URL}}"
+      - wails build -s -skipbindings -tags tinyasr -nsis -ldflags "-X main.version={{.VERSION}} -X main.updateBaseURL={{.UPDATE_BASE_URL}}"
 
   # macOS release build (the plan's "Build" section). Like the Windows
   # task above: VERSION is stamped into wails.json's productVersion so
@@ -108,7 +121,7 @@ tasks:
   # work (see the plan's Out of scope).
   desktop:release:darwin:
     desc: Build a versioned macOS arm64 release (task desktop:release:darwin VERSION=1.2.3 UPDATE_BASE_URL=https://catchm-api.spacingmind.com/update)
-    deps: [web:build]
+    deps: [web:build, "tinyasr:lib"]
     dir: cmd/catchm-desktop
     preconditions:
       - sh: 'case "{{.VERSION}}" in v[0-9]*.[0-9]*.[0-9]*|[0-9]*.[0-9]*.[0-9]*) exit 0;; *) exit 1;; esac'
@@ -119,7 +132,7 @@ tasks:
       # BSD sed: -i needs '' before the script (the Windows task's
       # `sed -i -E` would break on macOS).
       - 'sed -i '''' -E ''s/"productVersion": "[^"]*"/"productVersion": "{{.VERSION}}"/'' wails.json'
-      - wails build -s -skipbindings -platform darwin/arm64 -ldflags "-X main.version={{.VERSION}} -X main.updateBaseURL={{.UPDATE_BASE_URL}}"
+      - wails build -s -skipbindings -tags tinyasr -platform darwin/arm64 -ldflags "-X main.version={{.VERSION}} -X main.updateBaseURL={{.UPDATE_BASE_URL}}"
       # A plain .dmg: the .app plus an /Applications symlink for the
       # usual drag-to-install window.
       - rm -rf build/bin/dmg-stage && mkdir -p build/bin/dmg-stage

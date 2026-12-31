@@ -71,10 +71,26 @@ func findCloudEngine(name string) (cloudEngine, bool) {
 	return cloudEngine{}, false
 }
 
-// validEngine: whisper or a registered cloud engine.
+// validEngine: an engine on this computer or a registered cloud engine.
 func validEngine(name string) bool {
 	_, ok := findCloudEngine(name)
-	return ok || name == "whisper"
+	return ok || localEngine(name)
+}
+
+// localEngine: whisper or tinyasr, which run on this computer.
+func localEngine(name string) bool { return name == "whisper" || name == engineTinyASR }
+
+// wavOnlyMessage is why engine can't take a file with this extension, or
+// "": the engines on this computer only read WAV.
+func wavOnlyMessage(engine, ext string) string {
+	if !localEngine(engine) || ext == "wav" {
+		return ""
+	}
+	label := "Whisper"
+	if engine == engineTinyASR {
+		label = "TinyASR"
+	}
+	return "The " + label + " engine only accepts WAV files. Use a cloud engine for other formats."
 }
 
 // missingKeyError is the typed cause for a cloud engine without its key,

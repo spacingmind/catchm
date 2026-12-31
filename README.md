@@ -10,7 +10,9 @@ local MCP tools so AI agents can read them.
 
 - **Cloud (BYOK):** bring a key for Soniox, Deepgram, ElevenLabs,
   Speechmatics or Gladia, and for any OpenAI-compatible LLM.
-- **Self-host:** whisper.cpp and Ollama on your own machine.
+- **Self-host:** TinyASR (built into the desktop app) or whisper.cpp for
+  transcription, and Ollama for translation and summaries, on your own
+  machine.
 - **Optional CatchM Cloud sync:** end-to-end encrypted.
 
 Website and downloads: <https://catchm.spacingmind.com>. It's one Go
@@ -49,6 +51,7 @@ Download the latest release:
 task build    # build the catchm binary (bin/catchm)
 task test     # go test ./...
 task lint     # go vet + gofmt check
+task tinyasr:lib  # optional, needs Rust: adds the TinyASR engine to local builds
 ```
 
 ### Desktop shell (optional)

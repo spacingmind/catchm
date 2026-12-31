@@ -150,6 +150,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/translate/pull", s.handleTranslatePull)
 	s.mux.HandleFunc("POST /api/translate/test", s.handleTranslateTest)
 	s.mux.HandleFunc("GET /api/stt/status", s.handleSttStatus)
+	s.mux.HandleFunc("GET /api/tinyasr/models", s.handleTinyASRModels)
+	s.mux.HandleFunc("POST /api/tinyasr/models/{id}/download", s.handleTinyASRDownload)
+	s.mux.HandleFunc("DELETE /api/tinyasr/models/{id}", s.handleTinyASRRemove)
 	s.mux.HandleFunc("POST /api/providers/{name}/verify", s.handleVerifyProvider)
 	s.mux.HandleFunc("GET /api/mcp", s.handleGetMCP)
 	s.mux.HandleFunc("PUT /api/mcp", s.handlePutMCP)
@@ -703,6 +706,9 @@ func newEngine(name string, cfg *config.Config) (stt.StreamEngine, error) {
 	if name == "" || name == "whisper" {
 		return stt.NewWhisperEngine(cfg.WhisperURL), nil
 	}
+	if name == engineTinyASR {
+		return newTinyASR()
+	}
 	return cloudStream(name, cfg)
 }
 
@@ -1157,7 +1163,7 @@ func (s *Server) handleSttStatus(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	defaultEngine := "whisper"
-	if _, ok := findCloudEngine(cfg.Engine); ok {
+	if validEngine(cfg.Engine) {
 		defaultEngine = cfg.Engine
 	}
 
@@ -1171,6 +1177,7 @@ func (s *Server) handleSttStatus(w http.ResponseWriter, r *http.Request) {
 	body := map[string]any{
 		"default_engine": defaultEngine,
 		"whisper":        whisper,
+		engineTinyASR:    readTinyASRStatus(),
 	}
 	for _, e := range cloudEngines {
 		st := sttEngineStatus{Ready: true}

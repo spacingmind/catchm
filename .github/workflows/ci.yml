@@ -86,3 +86,29 @@ jobs:
 
       - name: Test capture
         run: go test ./internal/capture/...
+
+      # The TinyASR engine as releases ship it. Rust comes with the image.
+      - name: Test TinyASR
+        run: |
+          scripts/build-tinyasr.sh
+          go test -tags tinyasr ./internal/tinyasr ./internal/stt
+
+  # Only the native TinyASR library is Windows-specific enough to break
+  # on its own (MinGW linking); release.yml builds the whole app.
+  windows-tinyasr:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test TinyASR
+        run: |
+          scripts/build-tinyasr.sh
+          go test -tags tinyasr ./internal/tinyasr ./internal/stt

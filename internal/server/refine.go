@@ -30,11 +30,14 @@ const sonioxCleanupTimeout = 2 * time.Minute
 var refineEngineWhisperReachable = stt.WhisperReachable
 
 // newBatchEngine builds the BatchEngine refine/import uses, by engine
-// name ("whisper" or a cloudEngines entry; "none" never reaches it — the
+// name ("whisper", "tinyasr" or a cloudEngines entry; "none" never reaches it — the
 // caller passes a nil engine to batch.Refine instead).
 func newBatchEngine(cfg *config.Config, engine string) (stt.BatchEngine, error) {
 	if engine == "whisper" {
 		return stt.NewWhisperEngine(cfg.WhisperURL), nil
+	}
+	if engine == engineTinyASR {
+		return newTinyASR()
 	}
 	e, ok := findCloudEngine(engine)
 	if !ok {
@@ -55,23 +58,36 @@ func (e errEngineNotUsable) Error() string { return e.msg }
 
 // selectRefineEngine resolves the request's engine value ("", "auto"
 // or an explicit name) per the plan's auto rules:
-//  1. the meeting's own cloud engine, if its key is set
+//  1. the meeting's own engine: a cloud one if its key is set, TinyASR
+//     if it can do the meeting's language and file type
 //  2. Whisper reachable → whisper
-//  3. the configured cloud engine, if its key is set
-//  4. any cloud engine with a key (cloudEngines order)
-//  5. otherwise → none
+//  3. the configured engine, on the same terms
+//  4. TinyASR, if it can: free, and nothing leaves this computer
+//  5. any cloud engine with a key (cloudEngines order)
+//  6. otherwise → none
 //
 // An explicit engine is returned as-is, failing fast when unusable.
-func selectRefineEngine(ctx context.Context, cfg *config.Config, m *meeting.Meeting, engine string) (string, error) {
+// audioExt is the recording's file type ("wav"; "" when there is none).
+func selectRefineEngine(ctx context.Context, cfg *config.Config, m *meeting.Meeting, audioExt, engine string) (string, error) {
+	tinyasrErr := tinyasrUsable(stt.Options{Lang: m.Lang, TwoWay: m.TwoWay})
+	if msg := wavOnlyMessage(engineTinyASR, audioExt); msg != "" && audioExt != "" {
+		tinyasrErr = errors.New(msg)
+	}
 	if engine == "" || engine == "auto" {
 		if e, ok := findCloudEngine(m.Engine); ok && e.key(cfg) != "" {
 			return e.name, nil
+		}
+		if m.Engine == engineTinyASR && tinyasrErr == nil {
+			return engineTinyASR, nil
 		}
 		if err := refineEngineWhisperReachable(ctx, cfg.WhisperURL); err == nil {
 			return "whisper", nil
 		}
 		if e, ok := findCloudEngine(cfg.Engine); ok && e.key(cfg) != "" {
 			return e.name, nil
+		}
+		if tinyasrErr == nil {
+			return engineTinyASR, nil
 		}
 		for _, e := range cloudEngines {
 			if e.key(cfg) != "" {
@@ -92,10 +108,15 @@ func selectRefineEngine(ctx context.Context, cfg *config.Config, m *meeting.Meet
 			return "", errEngineNotUsable{fmt.Sprintf("The Whisper server at %s isn't responding. Start it, or use a cloud engine.", cfg.WhisperURL)}
 		}
 		return "whisper", nil
+	case engineTinyASR:
+		if tinyasrErr != nil {
+			return "", errEngineNotUsable{tinyasrErr.Error()}
+		}
+		return engineTinyASR, nil
 	case "none":
 		return "none", nil
 	default:
-		return "", errors.New(`engine must be "auto", "none", "whisper" or a cloud engine`)
+		return "", errors.New(`engine must be "auto", "none", "whisper", "tinyasr" or a cloud engine`)
 	}
 }
 
@@ -109,7 +130,11 @@ func (s *Server) engineForMeeting(w http.ResponseWriter, r *http.Request, m *mee
 
 	ctx, cancel := context.WithTimeout(r.Context(), sttStatusTimeout)
 	defer cancel()
-	name, err := selectRefineEngine(ctx, &cfg, m, engine)
+	var audioExt string
+	if p, err := s.surface.Store().AudioPath(m.ID); err == nil {
+		audioExt = strings.TrimPrefix(filepath.Ext(p), ".")
+	}
+	name, err := selectRefineEngine(ctx, &cfg, m, audioExt, engine)
 	cancel()
 	if err != nil {
 		var unusable errEngineNotUsable
@@ -146,10 +171,8 @@ func (s *Server) handleRefine(w http.ResponseWriter, r *http.Request) {
 		// An empty body means auto; ignore EOF from a truly empty body.
 		_ = json.NewDecoder(r.Body).Decode(&req)
 	}
-	switch req.Engine {
-	case "", "auto", "soniox", "whisper", "none":
-	default:
-		httpError(w, http.StatusBadRequest, `engine must be "auto", "soniox", "whisper" or "none"`)
+	if req.Engine != "" && req.Engine != "auto" && req.Engine != "none" && !validEngine(req.Engine) {
+		httpError(w, http.StatusBadRequest, `engine must be "auto", "none", "whisper", "tinyasr" or a cloud engine`)
 		return
 	}
 	if req.Summarize != "" && req.Summarize != "always" && req.Summarize != "if_ready" {
@@ -317,9 +340,8 @@ func (s *Server) handleImportMeeting(w http.ResponseWriter, r *http.Request) {
 			}
 			// Fields sent ahead of the file (the web client does) let an
 			// explicit, unusable engine fail before the upload is read.
-			if engineName == "whisper" && ext != "wav" {
-				rejectImport(w, r, http.StatusBadRequest, map[string]string{
-					"error": "The Whisper engine only accepts WAV files. Use a cloud engine for other formats.", "code": "whisper_wav_only"})
+			if msg := wavOnlyMessage(engineName, ext); msg != "" {
+				rejectImport(w, r, http.StatusBadRequest, map[string]string{"error": msg, "code": "whisper_wav_only"})
 				return
 			}
 			if e, ok := findCloudEngine(engineName); ok {
@@ -404,10 +426,14 @@ func (s *Server) handleImportMeeting(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	cfg := *s.cfg
 	s.mu.Unlock()
+	if msg := wavOnlyMessage(engineName, fileExt); msg != "" {
+		httpErrorCode(w, http.StatusBadRequest, "whisper_wav_only", msg)
+		return
+	}
 	// Bounded like refine's probe: a port that accepts but never answers
 	// must not hang the import.
 	selCtx, selCancel := context.WithTimeout(r.Context(), sttStatusTimeout)
-	name, err := selectRefineEngine(selCtx, &cfg, &meeting.Meeting{}, engineName)
+	name, err := selectRefineEngine(selCtx, &cfg, &meeting.Meeting{Lang: lang, TwoWay: twoWay}, fileExt, engineName)
 	selCancel()
 	if err != nil {
 		var unusable errEngineNotUsable
@@ -419,8 +445,8 @@ func (s *Server) handleImportMeeting(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if name == "whisper" && fileExt != "wav" {
-		httpErrorCode(w, http.StatusBadRequest, "whisper_wav_only", "The Whisper engine only accepts WAV files. Use the Soniox engine for other formats.")
+	if msg := wavOnlyMessage(name, fileExt); msg != "" {
+		httpErrorCode(w, http.StatusBadRequest, "whisper_wav_only", msg)
 		return
 	}
 	var engine stt.BatchEngine

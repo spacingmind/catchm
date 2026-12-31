@@ -37,3 +37,15 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## TinyASR
+
+The desktop app's "TinyASR" transcription engine links the TinyASR library,
+© its authors (<https://github.com/dkaraush/tinyasr>), built unmodified from
+the commit in `scripts/build-tinyasr.sh` under the Apache License 2.0: see
+[internal/tinyasr/LICENSE.tinyasr](internal/tinyasr/LICENSE.tinyasr).
+
+Models are not part of CatchM. They are downloaded when the user asks, from
+<https://huggingface.co/TelegramMessenger/TinyASR>: the TinyASR speech and
+language-identification models, and Silero VAD
+(<https://github.com/snakers4/silero-vad>, MIT License).

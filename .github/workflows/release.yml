@@ -99,6 +99,12 @@ jobs:
           fi
           echo 'C:\Program Files (x86)\NSIS' >> "$GITHUB_PATH"
 
+      # The library behind the TinyASR engine (Rust comes with the image).
+      # desktop:release would build it too; here a failure is its own step.
+      - name: Build TinyASR
+        shell: bash
+        run: scripts/build-tinyasr.sh
+
       # Reuses Taskfile's desktop:release rather than duplicating the
       # wails build + ldflags + wails.json productVersion stamping in
       # YAML — one place decides how a versioned installer is built.
@@ -180,6 +186,11 @@ jobs:
       # GitHub-hosted — no curl|sh from arbitrary sources.
       - name: Install task
         run: brew install go-task
+
+      # The library behind the TinyASR engine (Rust comes with the image).
+      # desktop:release:darwin would build it too; here a failure is its own step.
+      - name: Build TinyASR
+        run: scripts/build-tinyasr.sh
 
       # Same UPDATE_BASE_URL guard as the windows job: a repo/org
       # variable, required so a release never silently ships with

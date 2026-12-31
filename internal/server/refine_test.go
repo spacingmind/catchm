@@ -420,8 +420,8 @@ func TestImportWhisperNonWavIs400(t *testing.T) {
 	}
 	var v map[string]any
 	decode(t, w, &v)
-	if !strings.Contains(v["error"].(string), "Soniox") {
-		t.Fatalf("error = %v, want a Soniox suggestion", v["error"])
+	if !strings.Contains(v["error"].(string), "cloud engine") {
+		t.Fatalf("error = %v, want a cloud engine suggestion", v["error"])
 	}
 }
 
