@@ -21,7 +21,9 @@ rm -rf "$src"
 git init -q "$src"
 git -C "$src" remote add origin https://github.com/dkaraush/tinyasr.git
 git -C "$src" config core.autocrlf false
-git -C "$src" sparse-checkout set --no-cone /src /include /Cargo.toml /LICENSE
+# On stdin: as arguments, Git Bash on Windows would turn these into paths
+# under its own install folder.
+printf '%s\n' /src /include /Cargo.toml /LICENSE | git -C "$src" sparse-checkout set --no-cone --stdin
 git -C "$src" fetch -q --depth 1 --filter=blob:none origin "$commit"
 git -C "$src" checkout -q FETCH_HEAD
 
