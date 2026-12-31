@@ -44,5 +44,4 @@ language, done. Free, private, nothing to keep running.
 - [x] Start meeting says why it can't start (no model for the language,
       two-way) and offers the way out.
 - [x] A build without the tag passes all tests and says so in the UI.
-- [ ] macOS (done locally, minos 11.0) and Windows (needs CI)
-      release builds link it.
+- [x] macOS and Windows release builds link it (dry run 52945985704).
