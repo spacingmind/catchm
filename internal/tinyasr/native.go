@@ -6,7 +6,7 @@ package tinyasr
 #cgo CFLAGS: -I${SRCDIR}/lib
 #cgo LDFLAGS: ${SRCDIR}/lib/libtinyasr.a
 #cgo linux LDFLAGS: -lm -lpthread -ldl
-#cgo windows LDFLAGS: -lws2_32 -luserenv -lntdll -lbcrypt -lkernel32
+#cgo windows LDFLAGS: -lws2_32 -luserenv -lntdll -lbcrypt -lkernel32 -lsynchronization
 #include <stdlib.h>
 #include "tinyasr.h"
 #include "tinylid.h"

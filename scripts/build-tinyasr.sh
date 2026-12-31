@@ -50,8 +50,10 @@ cp "$out/libtinyasr.a" "$src/include/tinyasr.h" "$src/include/tinylid.h" "$src/L
 # Rust's own standard library carries LLVM bitcode, which is only for
 # link-time optimization (done by now). cgo refuses to link objects that
 # still have it, so take it out, with the objcopy that comes with Rust.
-objcopy="$(find "$(rustc --print sysroot)/lib/rustlib/" -name 'rust-objcopy*' | head -n 1)"
-"${objcopy:-objcopy}" \
+sysroot="$(rustc --print sysroot)"
+objcopy="$(find "$sysroot/lib/rustlib/" -name 'rust-objcopy*' | head -n 1)"
+# On macOS, rustup's copy doesn't find the libLLVM next to rustc by itself.
+DYLD_FALLBACK_LIBRARY_PATH="$sysroot/lib" "${objcopy:-objcopy}" \
   --remove-section __LLVM,__bitcode --remove-section __LLVM,__cmdline \
   --remove-section .llvmbc --remove-section .llvmcmd "$lib/libtinyasr.a"
 
