@@ -38,7 +38,7 @@ import { noAutofill } from "@/lib/inputProps"
 import { formatGb, modelDownloadGb } from "@/lib/modelSizes"
 import { navigate } from "@/lib/route"
 import { useAppConfig } from "@/hooks/useAppConfig"
-import { isOptionVisible, isSelfHostVisible, modulePatch } from "@/lib/setup"
+import { isOptionVisible, isSelfHostVisible, modulePatch, summaryNeed } from "@/lib/setup"
 
 const OLLAMA_DOWNLOAD = "https://ollama.com/download"
 
@@ -465,7 +465,9 @@ export function SettingsSummaries() {
         current
           ? current.ready
             ? t("settings.summaries.statusReady", { create: t("meetingDetail.createSummary") })
-            : (current.reason ?? t("settings.summaries.notReadyYet"))
+            : current.provider === "openai"
+              ? (current.reason ?? t("settings.summaries.notReadyYet"))
+              : summaryNeed(current)
           : t("settings.system.checking")
       }
       control={
@@ -549,7 +551,7 @@ export function SettingsSummaries() {
                 {t("settings.summaries.lowMemoryWarning")}
               </p>
             )}
-            <div className="mt-3 grid gap-2">
+            <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-3">
               {MODEL_PRESETS.map((p) => {
                 const gb = modelDownloadGb(p.model)
                 const tooBig = totalRamGb != null && !fitsMemory(p, totalRamGb)
@@ -565,9 +567,9 @@ export function SettingsSummaries() {
                         {t(totalRamGb == null ? p.labelKey : p.plainLabelKey)}{" "}
                         <span translate="no" className="font-normal text-muted-foreground">
                           · {p.model}
-                        </span>
+                        </span>{" "}
                         {recommended === p && (
-                          <Badge variant="secondary" className="ml-2 border-transparent bg-primary/15 align-middle text-primary">
+                          <Badge variant="secondary" className="border-transparent bg-primary/15 align-middle text-primary">
                             {t("settings.summaries.recommendedHere")}
                           </Badge>
                         )}
@@ -658,7 +660,7 @@ export function SettingsSummaries() {
               )}
             </p>
             {ollama && !ollama.installed && (
-              <div className="grid w-72 justify-items-end gap-2">
+              <div className={cn("grid max-w-full justify-items-end gap-2", pull.running && "w-72")}>
                 {pull.running ? (
                   <Button
                     size="sm"

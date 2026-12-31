@@ -1,7 +1,9 @@
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
+import { cn } from "cn"
 import { Languages, Sparkles, Speech, type LucideIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
+import { Disclosure } from "@/components/Disclosure"
 import { ChoiceCard } from "@/components/settings/ChoiceCard"
 import { descId, labelId, SaveStatus, SegmentedControl, SettingRow } from "@/components/settings/pieces"
 import { CloudConsentDialog } from "@/components/settings/SettingsSummaries"
@@ -35,6 +37,8 @@ import {
   type ModuleId,
   type Preset,
   type SetupOption,
+  sttNeed,
+  summaryNeed,
 } from "@/lib/setup"
 
 const MODULE_ICONS: Record<ModuleId, LucideIcon> = {
@@ -134,9 +138,9 @@ export function SetupBuilder({
           action: { label: t("settings.transcription.addKey"), run: () => openSection("transcription") },
         }
       }
-      const st = stt.data?.[engine]
-      if (!st) return { ready: null }
-      return st.ready ? { ready: true } : { ready: false, text: st.reason, action: setUp("transcription") }
+      if (!stt.data) return { ready: null }
+      const text = sttNeed(stt.data, engine)
+      return text === null ? { ready: true } : { ready: false, text, action: setUp("transcription") }
     }
     if (module === "translation") {
       if (choices.translation === "none") {
@@ -152,7 +156,7 @@ export function SetupBuilder({
     const st = summary.data && summary.data.provider === choices.summaries ? summary.data : null
     if (!st) return { ready: null }
     if (st.ready) return { ready: true }
-    const text = st.reason ?? t("setup.status.notReadyFallback")
+    const text = summaryNeed(st)
     if (st.provider === "catchm-cloud" && st.cloud?.logged_in === false) {
       return { ready: false, text, action: { label: t("settings.summaries.openCloudSync"), run: () => openSection("cloud") } }
     }
@@ -167,11 +171,12 @@ export function SetupBuilder({
       {!inline && (
         <div className="mb-8">
           <SettingRow
+            stacked
             label={t("setup.presetLabel")}
             id="setup-preset"
             description={t(`setup.presetDesc.${preset}`)}
             control={
-              <div className="grid justify-items-end gap-1">
+              <div className="grid justify-items-start gap-1">
                 <SegmentedControl
                   id="setup-preset"
                   labelledBy={labelId("setup-preset")}
@@ -199,30 +204,34 @@ export function SetupBuilder({
               {t(MODULE_TITLE_KEYS[module])}
             </h2>
             <p className="mb-2 mt-0.5 text-sm text-muted-foreground">{t(MODULE_DESC_KEYS[module])}</p>
-            <div role="radiogroup" aria-labelledby={headingId} className="grid gap-3 sm:grid-cols-2">
-              {optionsVisible(config.setup, module).map((o) => (
-                <ChoiceCard
-                  key={o.id}
-                  name={`setup-${module}`}
-                  value={o.id}
-                  checked={choices[module] === o.id}
-                  onChange={(id) => choose(module, id)}
-                  title={t(o.labelKey)}
-                  description={t(o.descKey)}
-                  badges={hasBadges(config, o) ? <OptionBadges config={config} option={o} /> : undefined}
-                  disabled={optionLockedKey(config, module, o.id) !== null}
-                  reason={lockedReason(t, config, module, o.id)}
-                />
-              ))}
-            </div>
-            <div className="mt-3 flex flex-wrap items-center gap-3">
+            <div className="mb-3 flex flex-wrap items-center gap-3">
               <NeedBadge ready={n.ready} />
-              <p className="min-w-0 flex-1 text-sm text-muted-foreground">{n.text}</p>
+              <p className="min-w-0 flex-[1_1_14rem] text-sm text-muted-foreground">{n.text}</p>
               {n.action && !inline && (
-                <Button size="sm" variant="outline" onClick={n.action.run}>
+                <Button size="sm" variant={module === "transcription" ? "default" : "outline"} aria-describedby={headingId} onClick={n.action.run}>
                   {n.action.label}
                 </Button>
               )}
+            </div>
+            <div role="radiogroup" aria-labelledby={headingId}>
+              <OptionGroups
+                selected={choices[module]}
+                options={optionsVisible(config.setup, module)}
+                render={(o) => (
+                  <ChoiceCard
+                    key={o.id}
+                    name={`setup-${module}`}
+                    value={o.id}
+                    checked={choices[module] === o.id}
+                    onChange={(id) => choose(module, id)}
+                    title={t(o.labelKey)}
+                    description={t(o.descKey)}
+                    badges={hasBadges(config, o) ? <OptionBadges config={config} option={o} /> : undefined}
+                    disabled={optionLockedKey(config, module, o.id) !== null}
+                    reason={lockedReason(t, config, module, o.id)}
+                  />
+                )}
+              />
             </div>
             <SaveStatus state={areaSave.state} error={areaSave.error} className="mt-2" />
           </section>
@@ -243,6 +252,66 @@ export function SetupBuilder({
 
 function hasBadges(config: AppConfig, o: SetupOption): boolean {
   return o.badges.length > 0 || keyAdded(config, o)
+}
+
+/** Option cards in two columns. A long list with both sides is split
+ *  under "On this computer" and "Cloud". */
+export function OptionGroups<O extends SetupOption>({
+  options,
+  selected,
+  render,
+  className,
+}: {
+  options: O[]
+  selected: string
+  render: (option: O) => ReactNode
+  className?: string
+}) {
+  const { t } = useTranslation()
+  const sides = (["selfhost", "cloud"] as const)
+    .map((side) => ({ side, options: options.filter((o) => o.side === side) }))
+    .filter((g) => g.options.length > 0)
+  if (sides.length < 2 || options.length < 5) {
+    return <div className={cn("grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-3", className)}>{options.map(render)}</div>
+  }
+  return (
+    <div className={cn("grid gap-4", className)}>
+      {sides.map((g) => {
+        const label = t(`setup.sides.${g.side}`)
+        const cards = (
+          <div role="group" aria-label={label} className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-3">
+            {g.options.map(render)}
+          </div>
+        )
+        // Folded only next to the on-device options: on its own it's the
+        // whole choice.
+        if (g.side === "cloud" && sides.length > 1) {
+          const active = g.options.find((o) => o.id === selected)
+          const names = (active ? [active] : g.options).map((o) => t(o.labelKey)).join(", ")
+          return (
+            <Disclosure
+              key="cloud-folded"
+              defaultOpen={!!active}
+              label={
+                <span className="min-w-0">
+                  {label}
+                  <span className="block text-xs font-normal text-muted-foreground">{names}</span>
+                </span>
+              }
+            >
+              {cards}
+            </Disclosure>
+          )
+        }
+        return (
+          <div key={g.side}>
+            <p className="mb-2 text-xs font-medium text-muted-foreground">{label}</p>
+            {cards}
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
 /** An option card's badges: its facts ("Speakers", "Free tier"…) and

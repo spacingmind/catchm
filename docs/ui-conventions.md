@@ -87,6 +87,9 @@ card titles, buttons, badges; everything else normal.
 |---|---|
 | Empty state (page or tab) | `rounded-xl border border-dashed border-border px-6 py-16 text-center`; title `text-lg font-medium`; body `mt-1 text-sm text-pretty text-muted-foreground`; CTA `mt-6` default button (`InsightEmpty` for graph tabs) |
 | Empty after filtering | `text-sm text-muted-foreground` + `Button size="sm" variant="outline"` "Clear filters" |
+| Choice cards | grid `grid-cols-[repeat(auto-fill,minmax(15rem,1fr))]`, never fixed columns; engines grouped under "On this computer" and "Cloud"; next to on-device options, "Cloud" is a `Disclosure` that names what it holds and starts open when one of them is in use |
+| Meeting page order | Summary first; before a summary exists, empty sections are hidden, not listed as empty |
+| Transcript line | time, then speaker name in an aligned column, then the text |
 | Empty section | one `text-sm text-muted-foreground` line ("No decisions yet. …") |
 | Loading | `Skeleton`s in the content's shape, `aria-busy`, an sr-only "Loading …" status |
 | Inline status | `StatusMessage` (always mounted; `text-sm` by default, `text-xs` only in dense rows like item cards and download progress); errors end with a next step; `SaveStatus` in settings |

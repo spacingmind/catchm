@@ -94,7 +94,11 @@ export interface Device {
  *  of them is lib/setup.ts CLOUD_ENGINES. */
 export type CloudSttEngine = "soniox" | "deepgram" | "elevenlabs" | "speechmatics" | "gladia"
 
-export type SttEngine = "whisper" | CloudSttEngine
+/** Engines that run on this computer: whisper.cpp's server, and TinyASR
+ *  inside CatchM. */
+export type LocalSttEngine = "whisper" | "tinyasr"
+
+export type SttEngine = LocalSttEngine | CloudSttEngine
 
 /** UI text language preference ("system" follows the OS language).
  *  Not to be confused with the STT Lang below. */
@@ -213,7 +217,26 @@ export interface SttEngineStatus {
 
 /** GET /api/stt/status response: the configured engine, plus one
  *  readiness entry per engine (Whisper and every cloud engine). */
-export type SttStatus = { default_engine: SttEngine } & Record<SttEngine, SttEngineStatus>
+export type SttStatus = { default_engine: SttEngine; tinyasr: TinyASRStatus } & Record<
+  Exclude<SttEngine, "tinyasr">,
+  SttEngineStatus
+>
+
+/** TinyASR's readiness: whether this build has it, and the languages of
+ *  the downloaded models. */
+export interface TinyASRStatus extends SttEngineStatus {
+  supported: boolean
+  languages: string[]
+}
+
+/** One TinyASR model of GET /api/tinyasr/models; size is the download in
+ *  bytes. */
+export interface TinyASRModel {
+  id: string
+  languages: string[]
+  size: number
+  installed: boolean
+}
 
 /** Body for POST /api/translate/pull. */
 export interface PullTranslateModelRequest {
@@ -581,7 +604,8 @@ export interface InputLevels {
 
 /** M21 §2: an engine's connection state, present only when the running
  *  engine tracks one truthfully (see stt.EngineStatusReporter — Whisper
- *  always reports "streaming", Soniox reports "streaming"/"error"; no
+ *  always reports "streaming", Soniox reports "streaming"/"error",
+ *  TinyASR also "behind" when the computer is too slow for it; no
  *  engine currently produces "connecting"/"reconnecting", so treat this
  *  as an open string, not an exhaustive union). */
 export interface EngineLevelsStatus {
@@ -1150,14 +1174,19 @@ export async function pullTranslateModel(
     throw new ApiError(res.statusText || i18next.t("errors.requestFailed", { status: res.status }), res.status)
   }
 
-  const reader = res.body.getReader()
+  await readNDJSON(res.body, onProgress)
+}
+
+/** Calls onLine with each decoded line of an NDJSON response body. */
+async function readNDJSON<T>(body: ReadableStream<Uint8Array>, onLine: (line: T) => void): Promise<void> {
+  const reader = body.getReader()
   const decoder = new TextDecoder()
   let buf = ""
 
   const consumeLine = (line: string) => {
     const trimmed = line.trim()
     if (!trimmed) return
-    onProgress(JSON.parse(trimmed) as PullProgressEvent)
+    onLine(JSON.parse(trimmed) as T)
   }
 
   for (;;) {
@@ -1171,6 +1200,37 @@ export async function pullTranslateModel(
     }
   }
   consumeLine(buf)
+}
+
+/** GET /api/tinyasr/models */
+export function getTinyASRModels(): Promise<{ supported: boolean; models: TinyASRModel[] }> {
+  return apiFetch("/api/tinyasr/models")
+}
+
+/** POST /api/tinyasr/models/{id}/download: resolves once the model is
+ *  ready to use, throws when it isn't. Aborting cancels the download. */
+export async function downloadTinyASRModel(
+  id: string,
+  onProgress: (done: number, total: number) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const res = await fetch(`/api/tinyasr/models/${encodeURIComponent(id)}/download`, { method: "POST", signal })
+  if (!res.ok || !res.body) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null
+    throw new ApiError(body?.error || i18next.t("errors.requestFailed", { status: res.status }), res.status)
+  }
+  let installed = false
+  await readNDJSON<{ done?: number; total?: number; error?: string; installed?: boolean }>(res.body, (line) => {
+    if (line.error) throw new Error(line.error)
+    if (line.installed) installed = true
+    if (line.done !== undefined && line.total) onProgress(line.done, line.total)
+  })
+  if (!installed) throw new Error(i18next.t("settings.transcription.tinyasrInterrupted"))
+}
+
+/** DELETE /api/tinyasr/models/{id} */
+export function removeTinyASRModel(id: string): Promise<void> {
+  return apiFetch(`/api/tinyasr/models/${encodeURIComponent(id)}`, { method: "DELETE" })
 }
 
 /** POST /api/translate/test */

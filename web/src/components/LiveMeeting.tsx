@@ -402,9 +402,12 @@ export function LiveMeeting({
         {translationOn ? (
           <SegmentedControl label={t("liveMeeting.transcriptView")} value={viewMode} onChange={changeViewMode} options={viewModeOptions} />
         ) : (
-          <span />
+          <h2 className="text-lg font-semibold">{t("liveMeeting.transcriptLog")}</h2>
         )}
         <div role="group" aria-label={t("liveMeeting.textSizeGroup")} className="flex items-center gap-1">
+          <span role="status" className="mr-1 text-xs font-medium tabular-nums text-muted-foreground">
+            {t("liveMeeting.textSize", { size: fontSize })}
+          </span>
           <Button
             size="icon-sm"
             variant="outline"

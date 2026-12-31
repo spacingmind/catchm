@@ -321,7 +321,7 @@ export function SettingsTranslation() {
       {showPicker && (
         <fieldset className="border-b border-border pb-4">
           <legend className="text-sm font-medium">{t("settings.translation.providerLabel")}</legend>
-          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+          <div className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-3">
             {options.map((o) => (
               <ChoiceCard
                 key={o.id}

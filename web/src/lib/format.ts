@@ -44,6 +44,15 @@ export function formatTime(iso: string | null | undefined): string {
   return d ? fmts().time.format(d) : (iso ?? "")
 }
 
+/** Time from one moment to another as a clock: "0:07", "1:02:33". */
+export function formatOffset(fromIso: string, toIso: string): string {
+  const total = Math.max(0, Math.floor((new Date(toIso).getTime() - new Date(fromIso).getTime()) / 1000))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return h > 0 ? `${h}:${pad(m)}:${pad(total % 60)}` : `${m}:${pad(total % 60)}`
+}
+
 /**
  * A meeting's span: "Sep 27, 2026, 3:04 – 4:10 PM" when both ends fall on
  * the same day (formatRange collapses the shared parts), a full range

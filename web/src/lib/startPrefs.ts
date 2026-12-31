@@ -13,6 +13,9 @@ export interface StartPrefs {
   /** lang and translateTo are the two conversation languages. */
   twoWay?: boolean
   engine?: SttEngine
+  /** The configured engine when `engine` was picked: a later change in
+   *  Settings wins over the old pick. */
+  engineOver?: SttEngine
 }
 
 export function readStartPrefs(): StartPrefs {

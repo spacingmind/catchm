@@ -19,9 +19,10 @@ import {
   type EngineLevelsStatus,
   type MeetingLevels,
 } from "@/lib/api"
+import { formatOffset } from "@/lib/format"
 import { sourceLabel, sourceShortLabel } from "@/lib/labels"
 import { DEFAULT_DEVICE_VALUE, deviceSelectValue } from "@/lib/recordPrefs"
-import { engineOptionName, isCloudEngine } from "@/lib/setup"
+import { engineOptionName, isCloudEngine, sttNeed } from "@/lib/setup"
 
 /** How often a Whisper meeting re-checks GET /api/stt/status. The
  *  Whisper engine always reports "streaming" in /levels, so a server
@@ -58,11 +59,12 @@ const sourceShortcutsHint = () =>
     both: sourceLabel("both"),
   })
 
-/** What to do about an engine error, per engine: the local Whisper
- *  server and a cloud provider fail for different reasons. */
+/** What to do about an engine error, per engine: they fail for
+ *  different reasons. */
 function engineErrorHint(engine: string | undefined): string {
   if (isCloudEngine(engine)) return i18next.t("statusRow.hintCloud", { provider: engineOptionName(engine) })
   if (engine === "whisper") return i18next.t("statusRow.hintWhisper")
+  if (engine === "tinyasr") return i18next.t("statusRow.hintTinyASR")
   return i18next.t("statusRow.hintGeneric")
 }
 
@@ -72,15 +74,7 @@ function sentence(msg: string): string {
   return /[.!?]$/.test(t) ? t : `${t}.`
 }
 
-function formatElapsed(startedAt: string): string {
-  const ms = Date.now() - new Date(startedAt).getTime()
-  const total = Math.max(0, Math.floor(ms / 1000))
-  const h = Math.floor(total / 3600)
-  const m = Math.floor((total % 3600) / 60)
-  const s = total % 60
-  const pad = (n: number) => String(n).padStart(2, "0")
-  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`
-}
+const formatElapsed = (startedAt: string) => formatOffset(startedAt, new Date().toISOString())
 
 /** Short pill label + tone for the engine state. The raw error text is
  *  shown in full on its own line, not squeezed into the pill. */
@@ -100,6 +94,8 @@ function engineStateLabel(engine: EngineLevelsStatus | undefined): { label: stri
             : i18next.t("statusRow.engineReconnecting"),
         className: "border-warning/30 bg-warning/10 text-warning",
       }
+    case "behind":
+      return { label: i18next.t("statusRow.engineBehind"), className: "border-warning/30 bg-warning/10 text-warning" }
     case "error":
       return { label: i18next.t("statusRow.engineError"), className: "border-transparent bg-destructive/10 text-destructive" }
     default:
@@ -191,7 +187,7 @@ export function StatusRow({
       if (document.visibilityState !== "visible") return
       getSttStatus()
         .then((st) => {
-          if (!cancelled) setWhisperDown(st.whisper.ready ? null : (st.whisper.reason ?? i18next.t("statusRow.whisperDownFallback")))
+          if (!cancelled) setWhisperDown(sttNeed(st, "whisper"))
         })
         .catch(() => undefined)
     }
@@ -336,7 +332,7 @@ export function StatusRow({
   const engineErrorText = engineError
     ? t("statusRow.errorStopped", { error: sentence(engineError), hint: engineErrorHint(engineId) })
     : whisperDown
-      ? t("statusRow.whisperNotWorking", { reason: sentence(whisperDown) })
+      ? t("statusRow.whisperNotWorking", { reason: whisperDown })
       : null
   const unavailableReason = systemReason || i18next.t("statusRow.systemUnavailableFallback")
   const now = Date.now()
@@ -349,10 +345,34 @@ export function StatusRow({
         {/* role=timer is not announced every tick (implicit aria-live
             off); the sr-only prefix names the value when read. */}
         <span role="timer" className="font-mono text-sm tabular-nums text-muted-foreground">
-          <span className="sr-only">{t("statusRow.elapsedSr")} </span>
+          <span className="font-sans text-xs font-medium">{t("statusRow.elapsedSr")} </span>
           {elapsed}
         </span>
 
+        <Badge
+          role="status"
+          variant="outline"
+          className={cn("max-w-64", engine.className)}
+          aria-describedby={engineErrorText ? "live-engine-error" : undefined}
+        >
+          <span className="truncate">{engine.label}</span>
+        </Badge>
+
+        {compactAvailable && onToggleCompact && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="ml-auto"
+            onClick={onToggleCompact}
+            title={t("statusRow.compactTitle", { shortcut: COMPACT_SHORTCUT })}
+            aria-keyshortcuts={IS_MAC ? "Meta+Shift+L" : "Control+Shift+L"}
+          >
+            {t("statusRow.miniWindow")}
+          </Button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-muted-foreground">{t("statusRow.audioSource")}</span>
         <div title={sourceShortcutsHint()}>
           <SegmentedControl
             id="live-source"
@@ -385,29 +405,11 @@ export function StatusRow({
             </SelectContent>
           </Select>
         )}
-
-        <Badge
-          role="status"
-          variant="outline"
-          className={cn("max-w-64", engine.className)}
-          aria-describedby={engineErrorText ? "live-engine-error" : undefined}
-        >
-          <span className="truncate">{engine.label}</span>
-        </Badge>
-
-        {compactAvailable && onToggleCompact && (
-          <Button
-            size="sm"
-            variant="outline"
-            className="ml-auto"
-            onClick={onToggleCompact}
-            title={t("statusRow.compactTitle", { shortcut: COMPACT_SHORTCUT })}
-            aria-keyshortcuts={IS_MAC ? "Meta+Shift+L" : "Control+Shift+L"}
-          >
-            {t("statusRow.miniWindow")}
-          </Button>
-        )}
       </div>
+
+      {levels?.engine?.state === "behind" && (
+        <p className="text-sm text-muted-foreground">{t("statusRow.behindDesc")}</p>
+      )}
 
       {engineErrorText && (
         <div className="flex flex-wrap items-center justify-between gap-3">

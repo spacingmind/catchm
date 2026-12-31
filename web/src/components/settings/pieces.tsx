@@ -54,6 +54,7 @@ export function SettingsSection({
 export function SettingRow({
   label,
   htmlFor,
+  stacked = false,
   id,
   description,
   control,
@@ -62,6 +63,7 @@ export function SettingRow({
   /** id of the row's main control, if it's labelable (input, select
    *  trigger, button) — renders a real <label for>. */
   htmlFor?: string
+  stacked?: boolean
   /** Base id for rows whose control isn't labelable (e.g. a
    *  SegmentedControl, which is a role=group): the label renders as a
    *  <span id={labelId(id)}> for the control's labelledBy. Ignored when
@@ -72,7 +74,10 @@ export function SettingRow({
 }) {
   const base = htmlFor ?? id
   return (
-    <div className="grid gap-2 border-b border-border py-4 last:border-b-0 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-8">
+    <div className={cn(
+      "grid gap-2 border-b border-border py-4 last:border-b-0",
+      !stacked && "sm:grid-cols-[1fr_auto] sm:items-center sm:gap-8",
+    )}>
       <div className="min-w-0">
         {htmlFor ? (
           <label id={labelId(htmlFor)} htmlFor={htmlFor} className="text-sm font-medium">
@@ -89,7 +94,7 @@ export function SettingRow({
           </p>
         )}
       </div>
-      <div className="shrink-0 sm:justify-self-end">{control}</div>
+      <div className={cn("shrink-0", !stacked && "sm:justify-self-end")}>{control}</div>
     </div>
   )
 }
