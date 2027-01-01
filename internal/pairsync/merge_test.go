@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	mathrand "math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -273,5 +276,83 @@ func TestSweepsWhatAKilledSyncLeft(t *testing.T) {
 	}
 	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
 		t.Error("still there")
+	}
+}
+
+// Three computers, edited and synced in random order: after every sync
+// the two have the same meetings, a second one has nothing to do, and no
+// note or flow anyone wrote is gone everywhere (unless its meeting was
+// deleted).
+func TestRandomEditsConverge(t *testing.T) {
+	for seed := range uint64(12) {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			t.Parallel()
+			rnd := mathrand.New(mathrand.NewPCG(seed, 1))
+			_, url := pairtest.New(t)
+			cs := []*computer{newComputer(t, url, "A", 0), newComputer(t, url, "B", 1), newComputer(t, url, "C", 2)}
+			written := map[string]string{} // note or flow to its meeting
+			deleted := map[string]bool{}
+			for n := range 120 {
+				c := cs[rnd.IntN(3)]
+				ms, err := c.store.List()
+				if err != nil {
+					t.Fatal(err)
+				}
+				token := fmt.Sprintf("<%d>", n)
+				switch op := rnd.IntN(10); {
+				case op < 2 || len(ms) == 0:
+					id := c.meeting("Meeting "+token, "x")
+					written[token] = id
+				case op < 5:
+					id := ms[rnd.IntN(len(ms))].ID
+					if err := c.store.UpdateDoc(id, func(m *meeting.Meeting) error { m.Notes = append(m.Notes, token); return nil }); err != nil {
+						t.Fatal(err)
+					}
+					written[token] = id
+				case op < 7:
+					id := ms[rnd.IntN(len(ms))].ID
+					c.put(id, analysisFile, append(c.get(id, analysisFile), token...))
+					written[token] = id
+				case op < 8 && seed%2 == 0:
+					id := ms[rnd.IntN(len(ms))].ID
+					if err := c.store.Delete(id); err != nil {
+						t.Fatal(err)
+					}
+					deleted[id] = true
+				default:
+					o := cs[(slices.Index(cs, c)+1+rnd.IntN(2))%3]
+					mustPair(t, c, o)
+					sameMeetings(t, c, o)
+					settled(t, o, c)
+				}
+			}
+			var all strings.Builder
+			for _, c := range cs {
+				for _, p := range append(c.glob("*", "*.md"), c.glob("*", "*analysis.json")...) {
+					data, _ := os.ReadFile(p)
+					all.Write(data)
+				}
+			}
+			for token, id := range written {
+				if !deleted[id] && !strings.Contains(all.String(), token) {
+					t.Errorf("%s of %s is gone", token, id)
+				}
+			}
+		})
+	}
+}
+
+func sameMeetings(t *testing.T, a, b *computer) {
+	t.Helper()
+	for _, p := range a.glob("*", docFile) {
+		id := filepath.Base(filepath.Dir(p))
+		if b.get(id, docFile) == nil {
+			continue // deleted there
+		}
+		for _, name := range []string{docFile, transcriptFile, analysisFile} {
+			if !bytes.Equal(a.get(id, name), b.get(id, name)) {
+				t.Errorf("%s/%s differs", id, name)
+			}
+		}
 	}
 }

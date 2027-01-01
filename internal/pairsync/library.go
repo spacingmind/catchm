@@ -236,6 +236,13 @@ var copySuffix = map[string]string{
 // keepCopy saves files about to be replaced as conflict-<time> files.
 func (l library) keepCopy(id string, names ...string) error {
 	ts := time.Now().UnixMilli()
+	for { // two in the same millisecond mustn't share a name
+		taken, _ := filepath.Glob(l.path(id, fmt.Sprintf("conflict-%d.*", ts)))
+		if len(taken) == 0 {
+			break
+		}
+		ts++
+	}
 	for _, name := range names {
 		data, err := os.ReadFile(l.path(id, name))
 		if errors.Is(err, os.ErrNotExist) {
