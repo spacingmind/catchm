@@ -3,6 +3,7 @@ package pairsync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -47,14 +48,22 @@ type relayConn struct {
 func dialRelay(ctx context.Context, baseURL, room, role string) (*relayConn, error) {
 	// http→ws, https→wss.
 	url := "ws" + strings.TrimPrefix(strings.TrimRight(baseURL, "/"), "http") + "/pair/" + room + "?role=" + role
-	dialer := &websocket.Dialer{Proxy: http.ProxyFromEnvironment, HandshakeTimeout: 15 * time.Second}
+	dialer := &websocket.Dialer{Proxy: http.ProxyFromEnvironment, HandshakeTimeout: 10 * time.Second}
 	ws, resp, err := dialer.DialContext(ctx, url, nil)
+	// No answer at all is often a moment's trouble on the way.
+	for try := 1; err != nil && resp == nil && ctx.Err() == nil && try < 3; try++ {
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+			ws, resp, err = dialer.DialContext(ctx, url, nil)
+		}
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		if resp == nil {
-			return nil, ErrOffline
+			return nil, fmt.Errorf("%w: %v", ErrOffline, err)
 		}
 		switch {
 		case resp.StatusCode == http.StatusConflict && role == roleHost:
@@ -68,7 +77,7 @@ func dialRelay(ctx context.Context, baseURL, room, role string) (*relayConn, err
 		case resp.StatusCode == http.StatusTooManyRequests:
 			return nil, ErrRateLimited
 		}
-		return nil, ErrOffline
+		return nil, fmt.Errorf("%w: HTTP %d", ErrOffline, resp.StatusCode)
 	}
 	c := &relayConn{ws: ws, done: make(chan struct{})}
 	ws.SetReadLimit(maxMessage)

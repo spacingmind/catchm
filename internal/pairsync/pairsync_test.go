@@ -8,9 +8,12 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -387,6 +390,30 @@ func TestOffline(t *testing.T) {
 	a.opts.RelayURL = srv.URL
 	if _, err := Host(context.Background(), a.opts, true, func(string, time.Time) {}); !errors.Is(err, ErrUnavailable) {
 		t.Error(err)
+	}
+}
+
+// A connection that drops before the relay answers is tried again.
+func TestRetriesADroppedConnection(t *testing.T) {
+	_, relay := pairtest.New(t)
+	target, err := url.Parse(relay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var drops atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("role") == "guest" && drops.Add(1) <= 2 {
+			panic(http.ErrAbortHandler)
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	a, b := newComputer(t, relay, "Mac", 0), newComputer(t, srv.URL, "PC", 1)
+	id := a.meeting("Call", "x")
+	mustPair(t, a, b)
+	if b.title(id) != "Call" || drops.Load() != 3 {
+		t.Errorf("%d tries", drops.Load())
 	}
 }
 
