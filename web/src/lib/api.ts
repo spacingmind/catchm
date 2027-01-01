@@ -261,17 +261,15 @@ export interface TestTranslateResponse {
   translated: string
 }
 
-/** config.SummaryConfig's provider: local Ollama (default), CatchM Cloud
- *  (transcript sent unencrypted, needs cloud_consent), or any
+/** config.SummaryConfig's provider: local Ollama (default) or any
  *  OpenAI-compatible server. */
-export type SummaryProvider = "ollama" | "catchm-cloud" | "openai"
+export type SummaryProvider = "ollama" | "openai"
 
 /** The summary block of GET/PUT /api/config responses. Provider
  *  "openai" uses the shared llm block (AppConfig.llm). */
 export interface SummaryConfig {
   provider: SummaryProvider
   ollama_model: string
-  cloud_consent: boolean
 }
 
 /** llm.preset: an OpenAI-compatible service with known server and
@@ -309,21 +307,12 @@ export interface LlmConfig {
 /** GET /api/summary/status response (always 200). ready/reason describe
  *  the active provider; reason is user-facing text, present only when
  *  not ready. The backend sends every provider block, but callers must
- *  treat them as optional. The cloud quota fields are absent when
- *  logged out or when catchm-api's quota endpoint can't be reached. */
+ *  treat them as optional. */
 export interface SummaryStatus {
   provider: SummaryProvider
   ready: boolean
   reason?: string
   ollama?: { reachable: boolean; model: string; installed: boolean }
-  cloud?: {
-    logged_in: boolean
-    consent: boolean
-    remaining_today?: number
-    limit?: number
-    /** RFC3339 timestamp string. */
-    reset_at?: string
-  }
   /** The shared LLM (summary provider "openai") has a server, model and key. */
   openai?: { configured: boolean }
   /** Host facts for model recommendations, in GiB rounded to one
@@ -333,13 +322,8 @@ export interface SummaryStatus {
 }
 
 /** Classification of a summary failure on POST /api/meetings/{id}/refine
- *  (internal/summarize.Kind). consent_required answers 409 and means
- *  nothing was sent; quota_exceeded answers 429 with reset_at. */
-export type SummaryErrorKind =
-  | "summary_not_ready"
-  | "consent_required"
-  | "quota_exceeded"
-  | "summary_failed"
+ *  (internal/summarize.Kind). */
+export type SummaryErrorKind = "summary_not_ready" | "summary_failed"
 
 /** Which setup the user chose (docs/plans/completed/cloud-mode.md): ""
  *  until the first-run chooser answers; configs from before setups
@@ -424,11 +408,10 @@ export interface UpdateConfigRequest extends CloudKeyFields {
     strong_model?: string
     api_key?: string
   }
-  /** Partial like the rest. cloud_consent: false revokes consent. */
+  /** Partial like the rest. */
   summary?: {
     provider?: SummaryProvider
     ollama_model?: string
-    cloud_consent?: boolean
   }
   /** "" clears the name; lists replace the stored ones. */
   profile?: { name?: string; emails?: string[]; aliases?: string[] }
@@ -447,24 +430,7 @@ const ERROR_KEYS = {
   file_too_large: "errors.fileTooLarge",
   whisper_wav_only: "errors.whisperWavOnly",
   file_required: "errors.fileRequired",
-  invalid_credentials: "errors.invalidCredentials",
-  email_taken: "errors.emailTaken",
-  rate_limited: "errors.rateLimited",
-  cloud_storage_full: "errors.cloudStorageFull",
-  invalid_recovery_code: "errors.invalidRecoveryCode",
-  not_logged_in: "errors.notLoggedIn",
-  logout_required: "errors.logoutRequired",
-  session_ended: "errors.sessionEnded",
-  session_not_found: "errors.sessionNotFound",
-  invalid_code: "errors.invalidCode",
-  already_verified: "errors.alreadyVerified",
-  email_unavailable: "errors.emailUnavailable",
-  totp_already_enabled: "errors.totpAlreadyEnabled",
-  totp_not_enabled: "errors.totpNotEnabled",
-  totp_not_set_up: "errors.totpNotSetUp",
-  cloud_unsupported: "errors.cloudUnsupported",
-  wrong_password: "errors.wrongPassword",
-  same_password: "errors.samePassword",
+  pairing_active: "errors.pairingActive",
 } as const
 
 /** The user-facing text for an error body: translated when the server
@@ -499,15 +465,12 @@ export class ApiError extends Error {
  *  .message is the user-facing text. */
 export class RefineError extends ApiError {
   kind: SummaryErrorKind
-  /** RFC3339 timestamp string; set for quota_exceeded. */
-  reset_at?: string
   /** Set when the server kept the meeting despite the failure (import). */
   meeting_id?: string
-  constructor(message: string, status: number, kind: SummaryErrorKind, resetAt?: string, body?: Record<string, unknown>) {
+  constructor(message: string, status: number, kind: SummaryErrorKind, body?: Record<string, unknown>) {
     super(message, status, body)
     this.name = "RefineError"
     this.kind = kind
-    this.reset_at = resetAt
     if (typeof body?.meeting_id === "string") this.meeting_id = body.meeting_id
   }
 }
@@ -773,7 +736,7 @@ export type MeetingAnalysisResponse = MeetingAnalysis
 /** POST /api/meetings/{id}/flows — runs the on-demand flows pass (one or
  *  more LLM calls, can take a while) and answers the updated analysis;
  *  no flows is a valid result. Throws RefineError when the error body has
- *  a kind (provider not ready, CatchM Cloud unsupported, model failed);
+ *  a kind (provider not ready, model failed);
  *  "Create a summary first." (409) is a plain ApiError. */
 export async function findFlows(id: string): Promise<MeetingAnalysisResponse> {
   try {
@@ -892,8 +855,7 @@ export async function refineMeeting(
 function withKind(err: unknown): unknown {
   const kind = err instanceof ApiError ? err.body?.kind : undefined
   if (err instanceof ApiError && typeof kind === "string") {
-    const resetAt = typeof err.body?.reset_at === "string" ? err.body.reset_at : undefined
-    return new RefineError(err.message, err.status, kind as SummaryErrorKind, resetAt, err.body)
+    return new RefineError(err.message, err.status, kind as SummaryErrorKind, err.body)
   }
   return err
 }
@@ -936,8 +898,7 @@ export function importRecording(
       const kind = body?.kind
       if (typeof body?.error === "string") message = body.error
       if (typeof kind === "string") {
-        const resetAt = typeof body?.reset_at === "string" ? body.reset_at : undefined
-        reject(new RefineError(message, xhr.status, kind as SummaryErrorKind, resetAt, body))
+        reject(new RefineError(message, xhr.status, kind as SummaryErrorKind, body))
         return
       }
       reject(new ApiError(message, xhr.status, body))
@@ -1242,195 +1203,61 @@ export function testTranslate(body: TestTranslateRequest): Promise<TestTranslate
 }
 
 /**
- * Cloud sync (M13c's /api/cloud/* routes). All crypto lives
- * server-side in internal/server/cloud.go; these are plain calls.
+ * Sync with another computer (Settings → Sync): one shows a code, the
+ * other types it, and everything is copied both ways. The Go server does
+ * the work; the page polls GET /api/pair.
  */
+export type PairError =
+  | "bad_code"
+  | "no_host"
+  | "code_in_use"
+  | "wrong_code"
+  | "expired"
+  | "rate_limited"
+  | "offline"
+  | "unavailable"
+  | "peer_left"
+  | "peer_canceled"
+  | "peer_no_space"
+  | "no_space"
+  | "version"
+  | "limit"
+  | "failed"
 
-/** internal/cloudsync.SyncResult — Go marshals nil slices as null, not []. */
-export interface SyncResult {
-  pushed: string[] | null
-  pulled: string[] | null
-  conflicted: string[] | null
+export interface PairStatus {
+  state: "idle" | "waiting" | "connecting" | "syncing" | "done" | "error"
+  /** This computer shows the code. */
+  host: boolean
+  code?: string
+  expires_at?: string
+  peer_name?: string
+  /** Both directions together. */
+  done_bytes: number
+  total_bytes: number
+  /** Meetings, once done. */
+  sent: number
+  received: number
+  /** Changed on both computers; the older version was kept as a file. */
+  conflicted?: { id: string; title: string }[]
+  error?: PairError
 }
 
-/**
- * GET /api/cloud/status response. Union: when logged_in is false the
- * other fields are absent (handler writes only logged_in).
- * last_sync_at is the zero time ("0001-01-01T00:00:00Z") when no sync
- * has run — render as "never".
- */
-export interface CloudStatus {
-  logged_in: boolean
-  email?: string
-  logged_in_at?: string
-  last_sync_at?: string
-  /** The catchm-cloud instance this install talks to (M18). */
-  api_base_url?: string
-  /**
-   * True when account params (email, salt, KDF) that a server change
-   * would clear are on disk. Missing on older backends — treat as true.
-   */
-  account_stored?: boolean
-  /** Two-factor is on, as far as this device knows (logged in only). */
-  totp_enabled?: boolean
+export function getPairStatus(): Promise<PairStatus> {
+  return apiFetch<PairStatus>("/api/pair")
 }
 
-/** Which code the server wants before it signs in: one emailed to the
- *  account's address, or one from an authenticator app. */
-export type CloudChallenge = "email_code" | "totp"
-
-/**
- * The challenge in a failed login/recover (401 {code:"challenge",
- * challenge, reason}), or null. reason is "invalid_code" when a code was
- * sent and was wrong; empty or "totp_required" on the first ask.
- */
-export function cloudChallengeOf(err: unknown): { challenge: CloudChallenge; reason: string } | null {
-  if (!(err instanceof ApiError) || err.code !== "challenge") return null
-  const challenge = err.body?.challenge
-  if (challenge !== "email_code" && challenge !== "totp") return null
-  return { challenge, reason: typeof err.body?.reason === "string" ? err.body.reason : "" }
+export function hostPairing(recordings: boolean): Promise<PairStatus> {
+  return apiFetch<PairStatus>("/api/pair/host", { method: "POST", body: JSON.stringify({ recordings }) })
 }
 
-/** POST /api/cloud/signup — recovery_code appears exactly once, in this
- *  response. verification_required: the account was made unverified and
- *  a code was emailed; log in with it (no session yet). A password in
- *  known breaches answers 409 {code:"password_breached", count} unless
- *  acceptBreached. */
-export function cloudSignup(
-  email: string,
-  password: string,
-  opts: { acceptBreached?: boolean } = {},
-): Promise<{ email: string; recovery_code: string; verification_required?: boolean }> {
-  return apiFetch("/api/cloud/signup", {
-    method: "POST",
-    body: JSON.stringify({ email, password, accept_breached: opts.acceptBreached || undefined }),
-  })
+/** Rejects with code "bad_code" when it can't be a code at all. */
+export function joinPairing(code: string): Promise<PairStatus> {
+  return apiFetch<PairStatus>("/api/pair/join", { method: "POST", body: JSON.stringify({ code }) })
 }
 
-/** POST /api/cloud/login. A 401 {code:"challenge"} (cloudChallengeOf)
- *  asks for emailCode or totpCode; retry with it. */
-export function cloudLogin(
-  email: string,
-  password: string,
-  codes: { emailCode?: string; totpCode?: string } = {},
-): Promise<{ email: string }> {
-  return apiFetch("/api/cloud/login", {
-    method: "POST",
-    body: JSON.stringify({ email, password, email_code: codes.emailCode, totp_code: codes.totpCode }),
-  })
-}
-
-/** POST /api/cloud/login {resend:true} — email a new verification code.
- *  429 {code:"resend_throttled", retry_after} when asked too soon. */
-export function cloudResendCode(email: string, password: string): Promise<{ resent: boolean }> {
-  return apiFetch("/api/cloud/login", {
-    method: "POST",
-    body: JSON.stringify({ email, password, resend: true }),
-  })
-}
-
-/** GET /api/cloud/sessions entry. Times are Unix milliseconds; current
- *  is this device's own session. */
-export interface CloudSession {
-  id: string
-  device_name: string
-  created_at: number
-  last_seen_at: number
-  current: boolean
-}
-
-/** GET /api/cloud/sessions — the account's signed-in devices. */
-export function cloudSessions(): Promise<{ sessions: CloudSession[] }> {
-  return apiFetch("/api/cloud/sessions")
-}
-
-/** DELETE /api/cloud/sessions/{id}. signed_out: it was this device's
- *  session, so this device is logged out now. */
-export function cloudRevokeSession(id: string): Promise<{ signed_out: boolean }> {
-  return apiFetch(`/api/cloud/sessions/${encodeURIComponent(id)}`, { method: "DELETE" })
-}
-
-/** POST /api/cloud/sessions/revoke-others — every session but this one. */
-export function cloudRevokeOtherSessions(): Promise<{ revoked: number }> {
-  return apiFetch("/api/cloud/sessions/revoke-others", { method: "POST" })
-}
-
-/** POST /api/cloud/totp/setup — a new authenticator secret (not on until
- *  cloudTotpEnable confirms a code). */
-export function cloudTotpSetup(): Promise<{ secret: string; otpauth_uri: string }> {
-  return apiFetch("/api/cloud/totp/setup", { method: "POST" })
-}
-
-/** POST /api/cloud/totp/enable — 403 {code:"invalid_code"} for a wrong code. */
-export function cloudTotpEnable(code: string): Promise<{ totp_enabled: boolean }> {
-  return apiFetch("/api/cloud/totp/enable", { method: "POST", body: JSON.stringify({ code }) })
-}
-
-/** POST /api/cloud/totp/disable — 403 {code:"invalid_code"} for a wrong code. */
-export function cloudTotpDisable(code: string): Promise<{ totp_enabled: boolean }> {
-  return apiFetch("/api/cloud/totp/disable", { method: "POST", body: JSON.stringify({ code }) })
-}
-
-/** POST /api/cloud/logout */
-export function cloudLogout(): Promise<{ status: string }> {
-  return apiFetch("/api/cloud/logout", { method: "POST" })
-}
-
-/** GET /api/cloud/status */
-export function cloudStatus(): Promise<CloudStatus> {
-  return apiFetch("/api/cloud/status")
-}
-
-/**
- * PUT /api/cloud/server — set which catchm-cloud instance this install
- * talks to (M18). Only while logged out: 409 "log out before changing
- * the cloud server" otherwise; 400 with the validation reason (e.g.
- * "http is only allowed for localhost"). Changing servers clears the
- * stored account params — the new server needs a fresh signup/login.
- */
-export function cloudServer(apiBaseURL: string): Promise<{ api_base_url: string }> {
-  return apiFetch("/api/cloud/server", {
-    method: "PUT",
-    body: JSON.stringify({ api_base_url: apiBaseURL }),
-  })
-}
-
-/** POST /api/cloud/sync */
-export function cloudSync(): Promise<SyncResult> {
-  return apiFetch("/api/cloud/sync", { method: "POST" })
-}
-
-/** POST /api/cloud/recover — returns the NEW rotated recovery code (one-time display, same contract as signup).
- *  An unverified account answers the email_code challenge like login. */
-/** POST /api/cloud/change-password: a new password for the signed-in
- *  user, proven by the current one; the recovery code is unchanged.
- *  409 password_breached asks to confirm (acceptBreached). */
-export function cloudChangePassword(
-  currentPassword: string,
-  newPassword: string,
-  opts: { signOutOthers?: boolean; acceptBreached?: boolean } = {},
-): Promise<{ signed_out: number }> {
-  return apiFetch("/api/cloud/change-password", {
-    method: "POST",
-    body: JSON.stringify({
-      current_password: currentPassword,
-      new_password: newPassword,
-      sign_out_others: opts.signOutOthers ?? false,
-      accept_breached: opts.acceptBreached || undefined,
-    }),
-  })
-}
-
-export function cloudRecover(
-  email: string,
-  recoveryCode: string,
-  newPassword: string,
-  emailCode?: string,
-): Promise<{ email: string; recovery_code: string; two_factor_disabled?: boolean }> {
-  return apiFetch("/api/cloud/recover", {
-    method: "POST",
-    body: JSON.stringify({ email, recovery_code: recoveryCode, new_password: newPassword, email_code: emailCode }),
-  })
+/** Stops the running sync, or clears how the last one ended. */
+export function cancelPairing(): Promise<{ status: string }> {
+  return apiFetch("/api/pair/cancel", { method: "POST" })
 }
 
 /**

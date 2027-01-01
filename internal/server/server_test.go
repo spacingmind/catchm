@@ -307,9 +307,15 @@ func TestStartMeetingWithEngineWiresPipeline(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
+	if !s.isHeld(id) {
+		t.Error("a sync could copy the recording while it's being made")
+	}
 	w = do(t, s, "POST", "/api/meetings/"+id+"/end", "")
 	if w.Code != http.StatusOK {
 		t.Fatalf("end: status = %d", w.Code)
+	}
+	if s.isHeld(id) {
+		t.Error("still kept from syncing after the end")
 	}
 	s.mu.Lock()
 	_, stillTracked := s.pipelines[id]

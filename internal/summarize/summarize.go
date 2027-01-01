@@ -1,8 +1,7 @@
 // Package summarize writes a meeting's summary, participants, decisions
 // and action items with one structured-output LLM call per transcript
-// chunk. Providers are pluggable: a local Ollama model (the default), the
-// CatchM Cloud endpoint, or any OpenAI-compatible server. Go, not the
-// model, applies the result to the meeting's frontmatter.
+// chunk. Providers are pluggable: a local Ollama model (the default) or
+// any OpenAI-compatible server. Go, not the model, applies the result to the meeting's frontmatter.
 package summarize
 
 import (
@@ -22,7 +21,6 @@ import (
 // Provider names, as stored in config.SummaryConfig.Provider.
 const (
 	ProviderOllama = "ollama"
-	ProviderCloud  = "catchm-cloud"
 	ProviderOpenAI = "openai"
 )
 
@@ -44,9 +42,8 @@ type Input struct {
 	MeAliases []string
 }
 
-// Extraction is the frontmatter's four-field core (and the CatchM Cloud
-// Worker's reply shape): what Analysis.Extraction projects onto
-// meeting.md.
+// Extraction is the frontmatter's four-field core: what
+// Analysis.Extraction projects onto meeting.md.
 type Extraction struct {
 	Summary      string               `json:"summary"`
 	Participants []string             `json:"participants"`
@@ -73,14 +70,8 @@ type Kind string
 
 const (
 	// KindNotReady: the provider isn't set up (Ollama down, model
-	// missing, no base URL, not logged in to the cloud).
+	// missing, no base URL).
 	KindNotReady Kind = "summary_not_ready"
-	// KindConsentRequired: catchm-cloud without cloud_consent. Nothing
-	// was sent.
-	KindConsentRequired Kind = "consent_required"
-	// KindQuotaExceeded: the cloud daily quota is used up; ResetAt says
-	// when it refills.
-	KindQuotaExceeded Kind = "quota_exceeded"
 	// KindFailed: the model call or JSON parsing failed after a retry.
 	KindFailed Kind = "summary_failed"
 )
@@ -90,8 +81,6 @@ const (
 type Error struct {
 	Kind    Kind
 	Message string
-	// ResetAt is an RFC3339 time, set only for KindQuotaExceeded.
-	ResetAt string
 	Err     error
 }
 
@@ -112,13 +101,6 @@ func failed(msg string, err error) *Error {
 	return &Error{Kind: KindFailed, Message: msg, Err: err}
 }
 
-// CloudAuth is the in-memory cloud-sync session a catchm-cloud
-// summarizer borrows; Token is empty when logged out.
-type CloudAuth struct {
-	BaseURL string
-	Token   string
-}
-
 // ProviderOf returns cfg's summary provider, defaulting to Ollama.
 func ProviderOf(cfg *config.Config) string {
 	if cfg.Summary.Provider == "" {
@@ -127,10 +109,9 @@ func ProviderOf(cfg *config.Config) string {
 	return cfg.Summary.Provider
 }
 
-// New builds the Summarizer cfg selects. It only checks configuration
-// (it never touches the network), so a catchm-cloud setup without
-// consent fails here, before any transcript could be sent.
-func New(cfg *config.Config, cloud CloudAuth) (Summarizer, error) {
+// New builds the Summarizer cfg selects. It only checks configuration;
+// it never touches the network.
+func New(cfg *config.Config) (Summarizer, error) {
 	switch ProviderOf(cfg) {
 	case ProviderOllama:
 		return &Ollama{Host: cfg.Translate.Host, Model: cfg.Summary.OllamaModel}, nil
@@ -143,21 +124,9 @@ func New(cfg *config.Config, cloud CloudAuth) (Summarizer, error) {
 			// Anthropic's OpenAI-compatible endpoint rejects a non-default
 			// temperature on current Claude models.
 			NoTemperature: cfg.LLM.Preset == config.LLMAnthropic}, nil
-	case ProviderCloud:
-		if !cfg.Summary.CloudConsent {
-			return nil, consentRequired()
-		}
-		if cloud.Token == "" {
-			return nil, notReady("Log in to CatchM Cloud in Settings → Cloud sync to use cloud summaries.", nil)
-		}
-		return &Cloud{BaseURL: cloud.BaseURL, Token: cloud.Token, Consent: true}, nil
 	default:
 		return nil, notReady(fmt.Sprintf("Unknown summary provider %q. Pick one in Settings → Summaries.", cfg.Summary.Provider), nil)
 	}
-}
-
-func consentRequired() *Error {
-	return &Error{Kind: KindConsentRequired, Message: "CatchM Cloud needs your permission before it can receive this transcript."}
 }
 
 // Transcript sources, as recorded in GeneratedInfo.Transcript.
@@ -393,34 +362,6 @@ func parseReply(raw string) (Analysis, error) {
 	return a, nil
 }
 
-// parseExtraction unmarshals a four-field (cloud) reply, tolerating
-// surrounding prose or fences.
-func parseExtraction(raw string) (Extraction, error) {
-	obj, err := jsonObject(raw)
-	if err != nil {
-		return Extraction{}, err
-	}
-	var ex Extraction
-	if err := json.Unmarshal([]byte(obj), &ex); err != nil {
-		return Extraction{}, fmt.Errorf("parse model JSON: %w", err)
-	}
-	return ex, nil
-}
-
-// parseCloudReply parses and normalizes a CatchM Cloud reply, then lifts
-// it into an Analysis.
-func parseCloudReply(raw string) (Analysis, error) {
-	ex, err := parseExtraction(raw)
-	if err != nil {
-		return Analysis{}, err
-	}
-	ex = normalize(ex)
-	if ex.Summary == "" {
-		return Analysis{}, errEmptySummary
-	}
-	return liftExtraction(ex), nil
-}
-
 func stripFences(s string) string {
 	s = strings.TrimSpace(s)
 	if !strings.HasPrefix(s, "```") {
@@ -431,68 +372,6 @@ func stripFences(s string) string {
 		s = s[nl+1:] // drop the info string ("json")
 	}
 	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "```"))
-}
-
-// normalize trims every field of a four-field extraction and drops
-// empty entries and duplicate participants.
-func normalize(ex Extraction) Extraction {
-	out := Extraction{Summary: strings.TrimSpace(ex.Summary)}
-	seen := map[string]bool{}
-	for _, p := range ex.Participants {
-		p = strings.TrimSpace(p)
-		if p == "" || seen[dedupeKey(p)] {
-			continue
-		}
-		seen[dedupeKey(p)] = true
-		out.Participants = append(out.Participants, p)
-	}
-	for _, d := range ex.Decisions {
-		d.Text, d.Scope = strings.TrimSpace(d.Text), strings.TrimSpace(d.Scope)
-		if d.Text != "" {
-			out.Decisions = append(out.Decisions, d)
-		}
-	}
-	for _, a := range ex.ActionItems {
-		a.Text, a.Owner, a.Due = strings.TrimSpace(a.Text), strings.TrimSpace(a.Owner), strings.TrimSpace(a.Due)
-		a.Status = ""
-		if a.Text != "" {
-			out.ActionItems = append(out.ActionItems, a)
-		}
-	}
-	return out
-}
-
-// liftExtraction turns a four-field extraction into an Analysis with no
-// topics and no evidence: participants become people, owners that name
-// a participant become person keys, and a due that isn't YYYY-MM-DD
-// becomes due_text.
-func liftExtraction(ex Extraction) Analysis {
-	a := Analysis{Version: AnalysisVersion, Summary: ex.Summary}
-	who := map[string]string{}
-	for _, name := range ex.Participants {
-		key := "person:" + slug(name)
-		if key == "person:" || hasPerson(a.People, key) {
-			continue
-		}
-		who[nameKey(name)] = key
-		a.People = append(a.People, Person{Key: key, Name: name})
-	}
-	for i, d := range ex.Decisions {
-		a.Decisions = append(a.Decisions, AnalysisDecision{
-			ID: fmt.Sprintf("d%d", i+1), Text: d.Text, Scope: d.Scope, Evidence: []int64{},
-		})
-	}
-	for i, it := range ex.ActionItems {
-		act := AnalysisAction{ID: fmt.Sprintf("a%d", i+1), Text: it.Text, Owner: it.Owner, Due: it.Due, Evidence: []int64{}}
-		if key, ok := who[nameKey(it.Owner)]; ok {
-			act.Owner = key
-		}
-		if act.Due != "" && !validDate(act.Due) {
-			act.Due, act.DueText = "", act.Due
-		}
-		a.Actions = append(a.Actions, act)
-	}
-	return a
 }
 
 // errNoSummary is withRetry's user-facing message for summary calls.

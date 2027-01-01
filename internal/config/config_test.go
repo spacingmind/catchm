@@ -20,7 +20,7 @@ func TestLoadMissingFileUsesDefaults(t *testing.T) {
 	if c.Translate.Host != defaultOllamaHost || c.Translate.LiveModel != defaultLiveModel || c.Translate.BatchModel != defaultBatchModel {
 		t.Fatalf("translate defaults not applied: %+v", c.Translate)
 	}
-	if c.Summary.Provider != defaultSummaryProvider || c.Summary.OllamaModel != defaultSummaryModel || c.Summary.CloudConsent {
+	if c.Summary.Provider != defaultSummaryProvider || c.Summary.OllamaModel != defaultSummaryModel {
 		t.Fatalf("summary defaults not applied: %+v", c.Summary)
 	}
 }
@@ -35,7 +35,6 @@ summary:
     base_url: http://127.0.0.1:11435/v1
     model: gpt-5
     api_key: sk-sum
-  cloud_consent: true
 `
 	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
@@ -45,9 +44,8 @@ summary:
 		t.Fatal(err)
 	}
 	want := SummaryConfig{
-		Provider:     "openai",
-		OllamaModel:  defaultSummaryModel, // unset: default kept
-		CloudConsent: true,
+		Provider:    "openai",
+		OllamaModel: defaultSummaryModel, // unset: default kept
 	}
 	if c.Summary != want {
 		t.Fatalf("summary = %+v, want %+v", c.Summary, want)
@@ -147,7 +145,7 @@ func TestConfigSaveLoadRoundTrip(t *testing.T) {
 		UILanguage: "vi",
 		WhisperURL: "http://localhost:9999",
 		Soniox:     SonioxConfig{APIKey: "sk-secret", URL: "wss://example.com/ws"},
-		Cloud:      CloudConfig{APIBaseURL: defaultCloudURL},
+		Cloud:      CloudConfig{APIBaseURL: DefaultRelayURL},
 		Translate: TranslateConfig{
 			Provider:   TranslateNone,
 			Host:       "http://localhost:1234",
@@ -235,5 +233,31 @@ func TestZAIPreset(t *testing.T) {
 	base, fast, strong := LLMConfig{Preset: LLMZAI, APIKey: "k"}.Resolved()
 	if base != "https://api.z.ai/api/paas/v4" || fast != "glm-5.1" || strong != "glm-5.1" {
 		t.Fatalf("zai = %s %s %s", base, fast, strong)
+	}
+}
+
+// Setups that used CatchM Cloud's free summaries load with a provider
+// their setup still offers.
+func TestLoadMovesOffCloudSummaries(t *testing.T) {
+	for _, tc := range []struct{ name, yaml, want string }{
+		{"cloud setup", "setup: cloud\n", "openai"},
+		{"custom setup", "setup: custom\n", "ollama"},
+		{"own AI provider already set up", "setup: custom\nllm:\n  preset: openai\n  api_key: sk-x\n", "openai"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("CATCHM_HOME", home)
+			raw := tc.yaml + "summary:\n  provider: catchm-cloud\n  cloud_consent: true\n"
+			if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			c, err := Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Summary.Provider != tc.want {
+				t.Fatalf("provider = %q, want %q", c.Summary.Provider, tc.want)
+			}
+		})
 	}
 }

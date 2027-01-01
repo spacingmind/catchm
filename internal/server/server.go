@@ -19,7 +19,6 @@ import (
 
 	"github.com/spacingmind/catchm/internal/batch"
 	"github.com/spacingmind/catchm/internal/capture"
-	"github.com/spacingmind/catchm/internal/cloudsync"
 	"github.com/spacingmind/catchm/internal/config"
 	"github.com/spacingmind/catchm/internal/mcpserver"
 	"github.com/spacingmind/catchm/internal/meeting"
@@ -45,20 +44,18 @@ type Server struct {
 	newSystemSource func() (capture.Source, error)
 	newBatchEngine  func(cfg *config.Config, engine string) (stt.BatchEngine, error)
 	newTranslator   func(cfg *config.Config, model string) (translate.Translator, error)
-	newSummarizer   func(cfg *config.Config, cloud summarize.CloudAuth) (summarize.Summarizer, error)
+	newSummarizer   func(cfg *config.Config) (summarize.Summarizer, error)
 	// startSonioxCleanup runs once at construction when a Soniox key
 	// is set; a test seam so no network is touched in tests.
 	startSonioxCleanup func()
 
 	mu        sync.Mutex
 	pipelines map[string]*pipeline.Pipeline
+	// held counts the jobs writing each meeting's files. See hold.
+	held map[string]int
 
-	// cloud is the in-memory-only cloud-sync session; nil when logged
-	// out. See cloud.go.
-	cloud   *cloudState
-	syncNow func() (*cloudsync.SyncResult, error)
-	// newCloudClient is a seam for tests to swap in a fake backend.
-	newCloudClient func() *cloudsync.Client
+	// pair is the sync with another computer. See pair.go.
+	pair pairing
 	// mcpHTTP is the local MCP HTTP transport (docs/plans/completed/local-mcp.md).
 	mcpHTTP *mcpserver.HTTPServer
 }
@@ -94,10 +91,10 @@ func New(surface *tools.Surface, cfg *config.Config) *Server {
 				_ = stt.NewSonioxAsyncEngine(cfg.Soniox.APIKey, "").CleanupStale(ctx)
 			}()
 		},
-		newTranslator:  buildTranslator,
-		newSummarizer:  summarize.New,
-		pipelines:      map[string]*pipeline.Pipeline{},
-		newCloudClient: nil,
+		newTranslator: buildTranslator,
+		newSummarizer: summarize.New,
+		pipelines:     map[string]*pipeline.Pipeline{},
+		held:          map[string]int{},
 	}
 	surface.SetSelf(func() meeting.Self {
 		s.mu.Lock()
@@ -162,20 +159,10 @@ func (s *Server) routes() {
 	})
 	s.mux.HandleFunc("GET /api/summary/status", s.handleSummaryStatus)
 
-	s.mux.HandleFunc("POST /api/cloud/signup", s.handleCloudSignup)
-	s.mux.HandleFunc("POST /api/cloud/login", s.handleCloudLogin)
-	s.mux.HandleFunc("POST /api/cloud/logout", s.handleCloudLogout)
-	s.mux.HandleFunc("GET /api/cloud/status", s.handleCloudStatus)
-	s.mux.HandleFunc("POST /api/cloud/sync", s.handleCloudSync)
-	s.mux.HandleFunc("POST /api/cloud/recover", s.handleCloudRecover)
-	s.mux.HandleFunc("POST /api/cloud/change-password", s.handleCloudChangePassword)
-	s.mux.HandleFunc("PUT /api/cloud/server", s.handleCloudServer)
-	s.mux.HandleFunc("GET /api/cloud/sessions", s.handleCloudSessions)
-	s.mux.HandleFunc("DELETE /api/cloud/sessions/{id}", s.handleCloudRevokeSession)
-	s.mux.HandleFunc("POST /api/cloud/sessions/revoke-others", s.handleCloudRevokeOtherSessions)
-	s.mux.HandleFunc("POST /api/cloud/totp/setup", s.handleCloudTOTPSetup)
-	s.mux.HandleFunc("POST /api/cloud/totp/enable", s.handleCloudTOTPEnable)
-	s.mux.HandleFunc("POST /api/cloud/totp/disable", s.handleCloudTOTPDisable)
+	s.mux.HandleFunc("GET /api/pair", s.handlePairStatus)
+	s.mux.HandleFunc("POST /api/pair/host", s.handlePairHost)
+	s.mux.HandleFunc("POST /api/pair/join", s.handlePairJoin)
+	s.mux.HandleFunc("POST /api/pair/cancel", s.handlePairCancel)
 
 	// Serves the embedded web UI for anything not matched above (with SPA
 	// fallback); see webui.go. Registered last for readability only — Go's
@@ -521,6 +508,13 @@ const (
 // microphone but computer audio started: the meeting records computer
 // audio only rather than nothing (a Mac mini has no built-in mic).
 func (s *Server) startPipeline(id, device, engineName string, opts stt.Options, mode SourceMode) (captureErr string, kind CaptureErrorKind, micErr string) {
+	// Until stopPipeline, so the recording is never copied half-written.
+	release := s.hold(id)
+	defer func() {
+		if captureErr != "" {
+			release()
+		}
+	}()
 	engine, err := s.newEngine(engineName, s.cfg)
 	if err != nil {
 		if isMissingKey(err) {
@@ -659,7 +653,31 @@ func (s *Server) stopPipeline(id string) {
 	s.mu.Unlock()
 	if p != nil {
 		_ = p.Stop()
+		s.release(id)
 	}
+}
+
+// hold marks a meeting whose files a longer job is writing (a recording,
+// a transcription, a summary), so a sync leaves it alone until release.
+func (s *Server) hold(id string) (release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.held[id]++
+	return func() { s.release(id) }
+}
+
+func (s *Server) release(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.held[id]--; s.held[id] <= 0 {
+		delete(s.held, id)
+	}
+}
+
+func (s *Server) isHeld(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.held[id] > 0
 }
 
 // newEngine builds an stt.StreamEngine by name, falling back to cfg's
@@ -975,8 +993,7 @@ func (s *Server) handleSetActionItemStatus(w http.ResponseWriter, r *http.Reques
 }
 
 // respondSummaryErr answers a classified summary failure as
-// {error, kind} (plus reset_at for quota_exceeded); anything else is a
-// plain store error.
+// {error, kind}; anything else is a plain store error.
 func respondSummaryErr(w http.ResponseWriter, err error) {
 	var se *summarize.Error
 	if !errors.As(err, &se) {
@@ -985,15 +1002,7 @@ func respondSummaryErr(w http.ResponseWriter, err error) {
 	}
 	body := map[string]string{"error": se.Message, "kind": string(se.Kind)}
 	status := http.StatusBadGateway
-	switch se.Kind {
-	case summarize.KindConsentRequired:
-		status = http.StatusConflict
-	case summarize.KindQuotaExceeded:
-		status = http.StatusTooManyRequests
-		if se.ResetAt != "" {
-			body["reset_at"] = se.ResetAt
-		}
-	case summarize.KindNotReady:
+	if se.Kind == summarize.KindNotReady {
 		status = http.StatusServiceUnavailable
 	}
 	writeJSON(w, status, body)
@@ -1218,9 +1227,8 @@ func sanitizedConfig(cfg *config.Config) map[string]any {
 		"llm_api_key_set": cfg.LLM.APIKey != "",
 		"profile":         profileJSON(cfg.Profile),
 		"summary": map[string]any{
-			"provider":      summarize.ProviderOf(cfg),
-			"ollama_model":  cfg.Summary.OllamaModel,
-			"cloud_consent": cfg.Summary.CloudConsent,
+			"provider":     summarize.ProviderOf(cfg),
+			"ollama_model": cfg.Summary.OllamaModel,
 		},
 	}
 }
@@ -1288,9 +1296,6 @@ type configRequestBody struct {
 	Summary struct {
 		Provider    string `json:"provider"`
 		OllamaModel string `json:"ollama_model"`
-		// A pointer, unlike the strings: false (revoking consent) must
-		// be settable, and omitted must still mean "leave as-is".
-		CloudConsent *bool `json:"cloud_consent"`
 	} `json:"summary"`
 }
 
@@ -1323,9 +1328,9 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Summary.Provider {
-	case "", summarize.ProviderOllama, summarize.ProviderCloud, summarize.ProviderOpenAI:
+	case "", summarize.ProviderOllama, summarize.ProviderOpenAI:
 	default:
-		httpError(w, http.StatusBadRequest, `summary.provider must be "ollama", "catchm-cloud" or "openai"`)
+		httpError(w, http.StatusBadRequest, `summary.provider must be "ollama" or "openai"`)
 		return
 	}
 	switch req.Setup {
@@ -1420,9 +1425,6 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 		updated.Profile.Aliases = *req.Profile.Aliases
 	}
 	updated.Normalize()
-	if req.Summary.CloudConsent != nil {
-		updated.Summary.CloudConsent = *req.Summary.CloudConsent
-	}
 
 	if err := config.Save(&updated); err != nil {
 		httpError(w, http.StatusInternalServerError, err.Error())

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -104,6 +105,17 @@ var ErrActionItemIndex = errors.New("action item index out of range")
 type Store struct {
 	root string
 	self atomic.Pointer[func() Self] // see SetSelf
+	mu   sync.Mutex                  // held while changing a meeting; see Exclusive
+}
+
+// Exclusive runs fn while nothing else changes a meeting through this
+// Store, so fn can read a meeting and replace it without losing an edit
+// made in between. fn must not call the Store's own changing methods
+// (UpdateDoc, End, Delete, WriteAnalysis): they take the same lock.
+func (s *Store) Exclusive(fn func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return fn()
 }
 
 // NewStore returns a Store rooted at dir, creating it if needed.
@@ -229,6 +241,8 @@ func (s *Store) Active(id string) (bool, error) {
 
 // End marks the meeting ended and rewrites its document.
 func (s *Store) End(id string, endedAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	m, err := s.Get(id)
 	if err != nil {
 		return err
@@ -244,6 +258,8 @@ func (s *Store) End(id string, endedAt time.Time) error {
 // when no such meeting exists, so callers can distinguish "deleted"
 // from "already gone" (RemoveAll alone would silently no-op).
 func (s *Store) Delete(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, err := os.Stat(s.dir(id)); err != nil {
 		if os.IsNotExist(err) {
 			return ErrNotFound

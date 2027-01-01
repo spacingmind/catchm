@@ -8,7 +8,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -286,23 +285,4 @@ func (d DesktopBridge) SetNotificationsEnabled(enabled bool) {
 // being emitted into the void before the webview ran any JS.
 func (DesktopBridge) ReadyForEvents() {
 	frontendReady.Store(true)
-}
-
-// NotifyCloudSyncConflict is called by SettingsCloudSync.tsx right
-// after a manual sync's response shows conflicted meetings — there is
-// no background/automatic sync loop in this codebase to poll for this
-// the way tray.go polls capture state (see
-// docs/plans/active/m22-native-shell.md's Decisions), so the toast
-// fires from the same place the conflict is already detected today,
-// rather than adding new sync automation this milestone doesn't ask
-// for.
-func (d DesktopBridge) NotifyCloudSyncConflict(count int) {
-	if count <= 0 {
-		return
-	}
-	plural := "s"
-	if count == 1 {
-		plural = ""
-	}
-	notify(d.hk, "CatchM", fmt.Sprintf("Cloud sync: %d meeting%s need attention", count, plural), "")
 }

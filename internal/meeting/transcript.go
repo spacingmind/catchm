@@ -166,8 +166,11 @@ func (s *Store) docPath(id string) string {
 }
 
 // UpdateDoc loads the meeting document, applies fn, and writes it back.
-// This is the seam enrichment jobs use to edit frontmatter.
+// This is the seam enrichment jobs use to edit frontmatter. fn must not
+// change a meeting through the Store itself (see Exclusive).
 func (s *Store) UpdateDoc(id string, fn func(*Meeting) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	m, err := s.Get(id)
 	if err != nil {
 		return err

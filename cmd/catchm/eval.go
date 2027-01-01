@@ -16,7 +16,7 @@ import (
 
 // newSummarizerFunc builds a Summarizer from config; summarize.New in
 // production, a stub in tests.
-type newSummarizerFunc func(cfg *config.Config, cloud summarize.CloudAuth) (summarize.Summarizer, error)
+type newSummarizerFunc func(cfg *config.Config) (summarize.Summarizer, error)
 
 // runEval implements `catchm eval`: it scores the configured summary
 // provider on a directory of gold meetings and prints the result. It
@@ -27,7 +27,7 @@ func runEval(ctx context.Context, args []string, stdout, stderr io.Writer, newSu
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: catchm eval [--dir DIR] [--provider ollama|openai|catchm-cloud] [--model MODEL] [--json]")
+		fmt.Fprintln(stderr, "usage: catchm eval [--dir DIR] [--provider ollama|openai] [--model MODEL] [--json]")
 		fs.PrintDefaults()
 	}
 	dir := fs.String("dir", "internal/summarize/eval/testdata", "directory of gold *.json files")
@@ -48,19 +48,15 @@ func runEval(ctx context.Context, args []string, stdout, stderr io.Writer, newSu
 		return 1
 	}
 	switch *provider {
-	case "", summarize.ProviderOllama, summarize.ProviderOpenAI, summarize.ProviderCloud:
+	case "", summarize.ProviderOllama, summarize.ProviderOpenAI:
 	default:
-		fmt.Fprintf(stderr, "catchm eval: unknown provider %q (want ollama, openai or catchm-cloud)\n", *provider)
+		fmt.Fprintf(stderr, "catchm eval: unknown provider %q (want ollama or openai)\n", *provider)
 		return 2
 	}
 	if *provider != "" {
 		cfg.Summary.Provider = *provider
 	}
 	p := summarize.ProviderOf(cfg)
-	if p == summarize.ProviderCloud {
-		fmt.Fprintln(stderr, "catchm eval: the catchm-cloud provider needs the app's logged-in session, so it is not supported from the CLI yet; skipping.")
-		return 1
-	}
 	if *model != "" {
 		switch p {
 		case summarize.ProviderOllama:
@@ -75,7 +71,7 @@ func runEval(ctx context.Context, args []string, stdout, stderr io.Writer, newSu
 		fmt.Fprintf(stderr, "catchm eval: %v\n", err)
 		return 1
 	}
-	sum, err := newSum(cfg, summarize.CloudAuth{})
+	sum, err := newSum(cfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "catchm eval: %v\n", err)
 		return 1

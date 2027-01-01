@@ -226,7 +226,7 @@ four things:
     whose text shares keywords with the item
   - `unsupported`: items with no evidence
 - Matching is fuzzy: normalized token-set overlap ≥ 0.5.
-- Command: `catchm eval [--dir testdata/eval] [--provider ollama|openai|catchm-cloud]`,
+- Command: `catchm eval [--dir testdata/eval] [--provider ollama|openai]`,
   reading the provider from the user's config unless flags override it.
   It prints a per-file and aggregate table.
 - The synthetic gold set lives in `internal/summarize/eval/testdata/`:
@@ -306,9 +306,8 @@ Integration decisions:
   turn `syncAnalysis` on once most installs have the tolerant reader.
 
 Follow-ups:
-- The CatchM Cloud Worker (`/v1/summarize`) still returns the old
-  four-field shape, which is lifted into an Analysis with no topics and
-  no evidence. Extend it to the analysis schema.
+- (Dropped 2026-12-31: CatchM Cloud's free summaries were removed from
+  the app, so its Worker doesn't need the analysis schema.)
 - Re-summarizing clears `flows`. P1b must keep them.
 - Run `catchm eval` against real models (Ollama qwen3.5:9b and
   Cloudflare qwen3-30b) and record the baseline here.

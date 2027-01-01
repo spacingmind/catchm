@@ -124,29 +124,24 @@ func (l LLMConfig) Ready() bool {
 	return base != "" && fast != "" && l.APIKey != ""
 }
 
-// CloudConfig holds the non-secret cloud-sync account parameters.
-// None of these unlock anything without the password-derived keys —
-// they identify the account and reproduce its KDF inputs. Secrets
-// (session token, master key, recovery code) are never written here.
+// CloudConfig is how this installation syncs with another computer. The
+// key is still "cloud" from when sync needed an account.
 type CloudConfig struct {
-	Email      string `yaml:"email"`
-	AuthSalt   string `yaml:"auth_salt"`
-	KDFParams  string `yaml:"kdf_params"`
+	// APIBaseURL is the server that relays a sync between two computers.
 	APIBaseURL string `yaml:"api_base_url"`
-	// DeviceID identifies this installation to CatchM Cloud (new-device
-	// alerts, the signed-in devices list). Random, made once, not secret.
+	// DeviceID is this installation's random id, made on first use. Not
+	// secret.
 	DeviceID string `yaml:"device_id"`
 }
 
 // SummaryConfig selects and configures the provider that writes meeting
 // summaries, decisions and action items (internal/summarize).
 type SummaryConfig struct {
-	Provider    string `yaml:"provider"`     // "ollama" (default) | "catchm-cloud" | "openai" (= Config.LLM)
+	Provider    string `yaml:"provider"`     // "ollama" (default) | "openai" (= Config.LLM)
 	OllamaModel string `yaml:"ollama_model"` // default "qwen3.5:9b"; host = translate.host
 	// OpenAI is the pre-LLM-block location of the OpenAI-compatible
 	// summary server. Load moves it into Config.LLM; never written again.
-	OpenAI       OpenAICompatConfig `yaml:"openai,omitempty"`
-	CloudConsent bool               `yaml:"cloud_consent"`
+	OpenAI OpenAICompatConfig `yaml:"openai,omitempty"`
 }
 
 // OpenAICompatConfig points the "openai" summary provider at any
@@ -257,14 +252,11 @@ const (
 
 	defaultSummaryProvider = "ollama"
 	defaultSummaryModel    = "qwen3.5:9b"
-
-	// defaultCloudURL is the deployed catchm-api Worker. Local dev
-	// against `wrangler dev` still works: log out and POST a
-	// cloud-server-setting change (internal/server/cloud.go's
-	// handleCloudServer) to http://127.0.0.1:8787 or another loopback
-	// address — validateCloudServerURL allows plain http for loopback.
-	defaultCloudURL = "https://catchm-api.spacingmind.com"
 )
+
+// DefaultRelayURL is the deployed catchm-api Worker. For local work, set
+// cloud.api_base_url in config.yaml to `wrangler dev`'s address.
+const DefaultRelayURL = "https://catchm-api.spacingmind.com"
 
 func defaults() *Config {
 	return &Config{
@@ -278,7 +270,7 @@ func defaults() *Config {
 			LiveModel:  defaultLiveModel,
 			BatchModel: defaultBatchModel,
 		},
-		Cloud: CloudConfig{APIBaseURL: defaultCloudURL},
+		Cloud: CloudConfig{APIBaseURL: DefaultRelayURL},
 		Summary: SummaryConfig{
 			Provider:    defaultSummaryProvider,
 			OllamaModel: defaultSummaryModel,
@@ -325,6 +317,7 @@ func Load() (*Config, error) {
 		c.Translate.Provider = TranslateOllama
 	}
 	migrateSummaryOpenAI(c)
+	migrateSummaryCloud(c)
 	c.Normalize()
 	return c, nil
 }
@@ -354,6 +347,20 @@ func migrateSummaryOpenAI(c *Config) {
 		if account, tail, ok := strings.Cut(rest, "/"); ok && tail == "ai/v1" {
 			c.LLM.Preset, c.LLM.BaseURL, c.LLM.AccountID = LLMCloudflare, "", account
 		}
+	}
+}
+
+// migrateSummaryCloud moves setups that used CatchM Cloud's free
+// summaries, which are gone, to what the same setup offers now: the
+// user's own AI provider in a cloud setup, Ollama otherwise. Neither is
+// ready until the user sets it up, and the app says so.
+func migrateSummaryCloud(c *Config) {
+	if c.Summary.Provider != "catchm-cloud" {
+		return
+	}
+	c.Summary.Provider = defaultSummaryProvider
+	if c.Setup == SetupCloud || c.LLM.Ready() {
+		c.Summary.Provider = "openai"
 	}
 }
 

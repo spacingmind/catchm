@@ -55,10 +55,14 @@ func loopbackOnly(next http.Handler) http.Handler {
 	})
 }
 
-// guardFor wraps the API for addr: on loopback (the default) it only
-// answers requests addressed to this computer. A non-loopback address
-// was asked for explicitly (CATCHM_ADDR); say what that exposes.
+// guardFor wraps the API for addr. It never takes a change from a page on
+// another site: browsers send simple POSTs anywhere without asking, and
+// one could start a sync with a stranger's code. On loopback (the
+// default) it also only answers requests addressed to this computer. A
+// non-loopback address was asked for explicitly (CATCHM_ADDR); say what
+// that exposes.
 func guardFor(addr string, h http.Handler) http.Handler {
+	h = http.NewCrossOriginProtection().Handler(h)
 	if isLoopbackAddr(addr) {
 		return loopbackOnly(h)
 	}

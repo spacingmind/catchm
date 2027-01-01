@@ -10,7 +10,7 @@ before anything is made public.
 ## Scope
 
 - The desktop app and the `catchm` CLI/daemon in this repository.
-- The update channel and the CatchM Cloud API they talk to
+- The update channel and the pairing relay they talk to
   (`catchm-api.spacingmind.com`). Report issues with those here too.
 
 ## How CatchM protects data
@@ -22,9 +22,12 @@ before anything is made public.
   Setting `CATCHM_ADDR` to a non-loopback address exposes it to your
   network.
 - **Local MCP over HTTP** listens on `127.0.0.1` and needs a bearer token.
-- **Cloud sync is end-to-end encrypted.** The master key is derived from
-  your password on your device. The server stores only ciphertext, a keyed
-  hash of a derived auth value, and a recovery blob wrapped by your
-  recovery code.
+- **Sync is end-to-end encrypted and stored nowhere.** Two open computers
+  pair with a one-time code. Half of it is a secret that never leaves
+  them; a password-authenticated key exchange (CPace) turns it into the
+  encryption keys, so nobody in between, our server included, gets more
+  than one guess. The server passes the encrypted messages along and keeps
+  nothing. It can see when a sync happens, the two IP addresses and how
+  much data moves.
 - **Your API keys** for transcription, translation and LLM providers stay in
   your local config and go only to the provider you chose.

@@ -13,7 +13,8 @@ local MCP tools so AI agents can read them.
 - **Self-host:** TinyASR (built into the desktop app) or whisper.cpp for
   transcription, and Ollama for translation and summaries, on your own
   machine.
-- **Optional CatchM Cloud sync:** end-to-end encrypted.
+- **Sync between two computers with a one-time code:** no account,
+  end-to-end encrypted, and the server keeps nothing.
 
 Website and downloads: <https://catchm.spacingmind.com>. It's one Go
 binary that serves an API and a web UI; the desktop app wraps the same
@@ -94,8 +95,6 @@ go run ./cmd/catchm eval --dir eval-local --json          # your own gold files,
   the count of unsupported items. `-` means the metric doesn't apply to
   that file.
 - The command reads the config from `CATCHM_HOME` and never writes to it.
-  `catchm-cloud` isn't supported from the CLI yet, because it needs the
-  app's logged-in session.
 
 ## Layout
 
@@ -108,8 +107,9 @@ go run ./cmd/catchm eval --dir eval-local --json          # your own gold files,
 - `internal/capture`, `internal/stt`, `internal/translate` — audio and
   engine layers (later milestones).
 - `internal/summarize` — meeting summaries, decisions and action items
-  via one structured-output LLM call: local Ollama (default), CatchM
-  Cloud, or any OpenAI-compatible server.
+  via one structured-output LLM call: local Ollama (default) or any
+  OpenAI-compatible server.
+- `internal/pairsync` — sync between two computers paired by a code.
 - `internal/server` — HTTP API + embedded web UI.
 - `docs/plans/` — spec-driven plans.
 - `refs/` — read-only reference clones (gitignored; see AGENTS.md).

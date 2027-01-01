@@ -10,8 +10,8 @@ import type { MeetingAnalysis } from "@/lib/api"
 const MindMapView = lazy(() => import("@/components/insights/MindMapView").then((m) => ({ default: m.MindMapView })))
 
 /**
- * The Mind map tab: loading, "no summary yet", "no topics" (CatchM Cloud's
- * summaries have none yet), or the map itself.
+ * The Mind map tab: loading, "no summary yet", "no topics", or the map
+ * itself.
  */
 export function MindMapTab({
   data,
@@ -55,9 +55,7 @@ export function MindMapTab({
     return (
       <InsightEmpty icon={<Network aria-hidden="true" className="size-4" />} title={t("insights.noMindmapForSummary")}>
         <p>
-          {analysis.generated?.provider === "catchm-cloud"
-            ? t("insights.cloudNoTopics")
-            : t("insights.noTopicsRedo")}
+          {t("insights.noTopicsRedo")}
         </p>
       </InsightEmpty>
     )

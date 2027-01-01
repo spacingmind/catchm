@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react"
 import i18next from "i18next"
 import { useTranslation } from "react-i18next"
-import { AudioLines, CheckSquare, Cloud, Copy, Download, FileCode, FileText, FileType, GitBranch, HardDrive, KeyRound, Loader2, Pencil, Sparkles, Trash2 } from "lucide-react"
+import { AudioLines, CheckSquare, Copy, Download, FileCode, FileText, FileType, GitBranch, HardDrive, KeyRound, Loader2, Pencil, Sparkles, Trash2 } from "lucide-react"
 
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { EvidenceBar, SourceLink } from "@/components/insights/Evidence"
@@ -9,7 +9,6 @@ import { evidenceMatchesTranscript, prefersReducedMotion } from "@/components/in
 import { FlowsTab } from "@/components/insights/FlowsTab"
 import { MindMapTab } from "@/components/insights/MindMapTab"
 import { useFindFlows } from "@/components/insights/useFindFlows"
-import { CloudConsentDialog } from "@/components/settings/SettingsSummaries"
 import { GuestsSection } from "@/components/GuestsSection"
 import { MeetingOrganize } from "@/components/MeetingOrganize"
 import { SpeakerNamePopover } from "@/components/SpeakerNamePopover"
@@ -53,7 +52,6 @@ import {
   updateActionItemStatus,
   type CloudSttEngine,
   type ExportFormat,
-  updateConfig,
   updateMeeting,
   type Meeting,
   type MeetingAnalysis,
@@ -61,7 +59,7 @@ import {
   type TranscriptSource,
   type Utterance,
 } from "@/lib/api"
-import { formatDateRange, formatDateTime, formatDay, formatOffset } from "@/lib/format"
+import { formatDateRange, formatDay, formatOffset } from "@/lib/format"
 import { noAutofill } from "@/lib/inputProps"
 import { autoMeKey, isMe, SPEAKER_ME, speakerKey, speakerLabel, type SpeakerNaming } from "@/lib/speakers"
 import { copyText } from "@/lib/clipboard"
@@ -95,9 +93,6 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
 /** Ends with exactly one period, so a next step can follow. */
 const sentence = (s: string) => `${s.replace(/[.\s]+$/, "")}.`
 
-/** CatchM Cloud's free daily summaries, when the quota endpoint doesn't say. */
-const CLOUD_DEFAULT_LIMIT = 5
-
 /** The meeting's length in seconds (0 while live). */
 function meetingSeconds(m: Meeting): number {
   if (!m.ended_at) return 0
@@ -120,21 +115,13 @@ function summaryHelp(): string {
  *  failures carry a `kind` (RefineError); the rest are the raw messages
  *  handleRefine passes through: batch.Refine's sentinels and the Whisper
  *  engine (the only network call before the summary), matched only when
- *  the setup can use Whisper. consent_required never reaches here:
- *  handleRefine asks for consent instead. */
+ *  the setup can use Whisper. */
 function refineErrorText(err: unknown, setup: Setup): string {
   const raw = errorText(err)
   if (err instanceof RefineError) {
     switch (err.kind) {
       case "summary_not_ready":
         return i18next.t("meetingDetail.refineNotReady", { reason: sentence(raw) })
-      case "quota_exceeded": {
-        const after = err.reset_at ? formatDateTime(err.reset_at) : i18next.t("meetingDetail.tomorrow")
-        // Under Cloud there's no "On this computer" to switch to.
-        return isSelfHostVisible(setup)
-          ? i18next.t("meetingDetail.refineQuota", { after })
-          : i18next.t("meetingDetail.refineQuotaCloud", { after })
-      }
       case "summary_failed":
         return i18next.t("meetingDetail.refineFailed")
     }
@@ -222,9 +209,6 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
   const [error, setError] = useState<string | null>(null)
   // The last refine failed because summaries aren't set up: offer a way there.
   const [needsSetup, setNeedsSetup] = useState(false)
-  const [consentOpen, setConsentOpen] = useState(false)
-  // Set by the consent dialog's accept, so its close doesn't read as "declined".
-  const consentAccepted = useRef(false)
   const [renameOpen, setRenameOpen] = useState(false)
   const [renameTitle, setRenameTitle] = useState("")
   const [renaming, setRenaming] = useState(false)
@@ -233,11 +217,6 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
-  // "Use CatchM Cloud" from the not-set-up card: the consent dialog (which
-  // also selects the provider), or a direct save when consent was given.
-  const [cloudConsentOpen, setCloudConsentOpen] = useState(false)
-  const [cloudSaving, setCloudSaving] = useState(false)
-  const [cloudError, setCloudError] = useState<string | null>(null)
   // "Improve with …": the cloud engine it uses (one with a key), or null.
   const [improveEngine, setImproveEngine] = useState<CloudSttEngine | null>(null)
   // Which providers the setup shows ("" shows all, like Custom).
@@ -575,16 +554,11 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
       setMeeting(m)
       reloadAnalysis()
     } catch (err) {
-      // Nothing was sent yet: ask, and retry once the user agrees.
-      if (err instanceof RefineError && err.kind === "consent_required") {
-        setConsentOpen(true)
-      } else {
-        setError(refineErrorText(err, setup))
-        const notSetUp = err instanceof RefineError && (err.kind === "summary_not_ready" || err.kind === "quota_exceeded")
-        setNeedsSetup(notSetUp)
-        // The card should now show what's missing, not the old "ready".
-        if (notSetUp) refreshSummaryStatus()
-      }
+      setError(refineErrorText(err, setup))
+      const notSetUp = err instanceof RefineError && err.kind === "summary_not_ready"
+      setNeedsSetup(notSetUp)
+      // The card should now show what's missing, not the old "ready".
+      if (notSetUp) refreshSummaryStatus()
     } finally {
       setRefining(false)
     }
@@ -606,32 +580,6 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
       setImproveError(refineErrorText(err, setup))
     } finally {
       setImproving(false)
-    }
-  }
-
-  // CatchM Cloud is chosen (and agreed to). Logged in: go ahead with the
-  // summary, like the consent_required retry. Logged out: the re-check
-  // turns the card's cloud option into "Open Cloud sync".
-  const afterCloudChosen = () => {
-    refreshSummaryStatus()
-    if (summaryStatus?.cloud?.logged_in !== false) void handleRefine()
-  }
-
-  const chooseCloud = async () => {
-    if (cloudSaving) return
-    setCloudError(null)
-    if (!summaryStatus?.cloud?.consent) {
-      setCloudConsentOpen(true)
-      return
-    }
-    setCloudSaving(true)
-    try {
-      await updateConfig({ summary: { provider: "catchm-cloud" } })
-      afterCloudChosen()
-    } catch (err) {
-      setCloudError(t("meetingDetail.cloudSwitchFailed", { reason: sentence(errorText(err)) }))
-    } finally {
-      setCloudSaving(false)
     }
   }
 
@@ -747,18 +695,10 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
   // card doesn't swap from "Create" to "set up" under the pointer.
   const checkingSetup = summaryStatus == null && summaryStatusError == null
   const localGb = modelDownloadGb(summaryStatus?.ollama?.model)
-  const cloud = summaryStatus?.cloud
-  const usingCloud = summaryStatus?.provider === "catchm-cloud"
-  const cloudNeedsLogin = usingCloud && cloud?.logged_in === false
-  // CatchM Cloud chosen, agreed to and logged in, yet not ready (e.g.
-  // today's free summaries are used up): the reason says why, and there's
-  // nothing to switch to.
-  const offerCloud =
-    (!usingCloud || cloudNeedsLogin || !cloud?.consent) && isOptionVisible(setup, "summaries", "catchm-cloud")
-  // The card offers only what the setup shows: Ollama on this computer,
-  // or (under Cloud, in its place) the user's own AI provider.
+  // The card offers what the setup shows: Ollama on this computer, the
+  // user's own AI provider, or both.
   const offerLocal = isOptionVisible(setup, "summaries", "ollama")
-  const offerLlm = !offerLocal && isOptionVisible(setup, "summaries", "openai")
+  const offerLlm = isOptionVisible(setup, "summaries", "openai")
 
   // Evidence for Overview's "Source" links, when the Transcript tab shows
   // the lines the analysis cites.
@@ -959,44 +899,7 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
                         </Button>
                       </li>
                     )}
-                    {offerCloud && (
-                      <li className="grid content-between justify-items-start gap-3 rounded-lg border border-border p-3">
-                        <div>
-                          <h3 className="flex items-center gap-2 text-sm font-medium">
-                            <Cloud aria-hidden="true" className="size-4" />
-                            {t("meetingDetail.catchmCloud")}
-                          </h3>
-                          <p id="summary-setup-cloud-desc" className="mt-1 text-sm text-muted-foreground">
-                            {t("meetingDetail.cloudDesc", { count: cloud?.limit ?? CLOUD_DEFAULT_LIMIT })}
-                            {cloudNeedsLogin && t("meetingDetail.cloudLoginHint")}
-                          </p>
-                        </div>
-                        {cloudNeedsLogin ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => navigate({ name: "settings", section: "cloud" })}
-                            aria-describedby="summary-setup-cloud-desc"
-                          >
-                            {t("settings.summaries.openCloudSync")}
-                          </Button>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => void chooseCloud()}
-                            disabled={cloudSaving}
-                            aria-describedby="summary-setup-cloud-desc"
-                          >
-                            {cloudSaving ? t("meetingOrganize.saving") : t("meetingDetail.useCloud")}
-                          </Button>
-                        )}
-                      </li>
-                    )}
                   </ul>
-                  <StatusMessage tone="error" className="break-words">
-                    {cloudError}
-                  </StatusMessage>
                   <Button
                     variant="link"
                     className="h-auto justify-self-start px-0 text-muted-foreground"
@@ -1287,31 +1190,6 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
           </form>
         </DialogContent>
       </Dialog>
-
-      <CloudConsentDialog
-        open={consentOpen}
-        onOpenChange={(open) => {
-          setConsentOpen(open)
-          if (!open && !consentAccepted.current) {
-            setError(
-              isSelfHostVisible(setup) ? t("meetingDetail.consentDeclined") : t("meetingDetail.consentDeclinedCloud"),
-            )
-            setNeedsSetup(true)
-          }
-          consentAccepted.current = false
-        }}
-        onAccepted={() => {
-          consentAccepted.current = true
-          void handleRefine()
-        }}
-      />
-
-      <CloudConsentDialog
-        open={cloudConsentOpen}
-        onOpenChange={setCloudConsentOpen}
-        onAccepted={afterCloudChosen}
-        select
-      />
 
       <ConfirmDialog
         open={improveOpen}

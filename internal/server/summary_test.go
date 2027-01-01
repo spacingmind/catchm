@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/spacingmind/catchm/internal/audio"
-	"github.com/spacingmind/catchm/internal/cloudsync"
 	"github.com/spacingmind/catchm/internal/config"
 	"github.com/spacingmind/catchm/internal/meeting"
 	"github.com/spacingmind/catchm/internal/stt"
@@ -36,7 +35,7 @@ func (f *fakeSummarizer) Summarize(context.Context, summarize.Input) (summarize.
 // model, so refine's readiness check passes.
 func stubSummarizer(t *testing.T, s *Server, sum summarize.Summarizer) {
 	t.Helper()
-	s.newSummarizer = func(*config.Config, summarize.CloudAuth) (summarize.Summarizer, error) { return sum, nil }
+	s.newSummarizer = func(*config.Config) (summarize.Summarizer, error) { return sum, nil }
 	ollama := fakeOllamaTagsServer(t, "stub-model")
 	t.Cleanup(ollama.Close)
 	s.cfg.Translate.Host = ollama.URL
@@ -86,21 +85,17 @@ func refinableMeeting(t *testing.T, s *Server, store *meeting.Store) *meeting.Me
 }
 
 type refineErrBody struct {
-	Error   string  `json:"error"`
-	Kind    string  `json:"kind"`
-	ResetAt *string `json:"reset_at"`
+	Error string `json:"error"`
+	Kind  string `json:"kind"`
 }
 
 func TestRefineSummaryErrorKinds(t *testing.T) {
 	for _, tc := range []struct {
-		err     *summarize.Error
-		status  int
-		resetAt string
+		err    *summarize.Error
+		status int
 	}{
-		{&summarize.Error{Kind: summarize.KindNotReady, Message: "Ollama isn't running."}, http.StatusServiceUnavailable, ""},
-		{&summarize.Error{Kind: summarize.KindConsentRequired, Message: "consent"}, http.StatusConflict, ""},
-		{&summarize.Error{Kind: summarize.KindQuotaExceeded, Message: "quota", ResetAt: "2026-09-29T00:00:00Z"}, http.StatusTooManyRequests, "2026-09-29T00:00:00Z"},
-		{&summarize.Error{Kind: summarize.KindFailed, Message: "bad JSON", Err: fmt.Errorf("internal detail")}, http.StatusBadGateway, ""},
+		{&summarize.Error{Kind: summarize.KindNotReady, Message: "Ollama isn't running."}, http.StatusServiceUnavailable},
+		{&summarize.Error{Kind: summarize.KindFailed, Message: "bad JSON", Err: fmt.Errorf("internal detail")}, http.StatusBadGateway},
 	} {
 		t.Run(string(tc.err.Kind), func(t *testing.T) {
 			s, store := newTestServer(t)
@@ -115,9 +110,6 @@ func TestRefineSummaryErrorKinds(t *testing.T) {
 			decode(t, w, &v)
 			if v.Kind != string(tc.err.Kind) || v.Error != tc.err.Message {
 				t.Fatalf("body = %+v", v)
-			}
-			if tc.resetAt == "" && v.ResetAt != nil || tc.resetAt != "" && (v.ResetAt == nil || *v.ResetAt != tc.resetAt) {
-				t.Fatalf("reset_at = %v, want %q", v.ResetAt, tc.resetAt)
 			}
 			if got, _ := store.Get(m.ID); got.Refined {
 				t.Fatal("refined set despite a failed summary")
@@ -143,88 +135,6 @@ func TestRefineConstructionErrorSkipsBatchPass(t *testing.T) {
 	}
 	if batchHits.Load() != 0 {
 		t.Fatal("batch transcription ran although the summary could never succeed")
-	}
-}
-
-// TestRefineCloudWithoutConsentSendsNothing is the consent guard: with
-// catchm-cloud chosen, a live session, and cloud_consent false, refine
-// answers consent_required and the cloud backend sees no request.
-func TestRefineCloudWithoutConsentSendsNothing(t *testing.T) {
-	s, store := newTestServer(t)
-	m := refinableMeeting(t, s, store)
-	var cloudHits atomic.Int32
-	cloud := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { cloudHits.Add(1) }))
-	defer cloud.Close()
-	s.newCloudClient = func() *cloudsync.Client { return cloudsync.NewClient(cloud.URL) }
-	s.cloud = &cloudState{email: "a@b.c", sessionToken: "tok"}
-	s.cfg.Summary.Provider = summarize.ProviderCloud
-	s.cfg.Summary.CloudConsent = false
-
-	w := do(t, s, "POST", "/api/meetings/"+m.ID+"/refine", "")
-	var v refineErrBody
-	decode(t, w, &v)
-	if w.Code != http.StatusConflict || v.Kind != "consent_required" {
-		t.Fatalf("status = %d, body = %+v", w.Code, v)
-	}
-	if cloudHits.Load() != 0 {
-		t.Fatalf("cloud received %d requests without consent", cloudHits.Load())
-	}
-}
-
-func TestRefineWithCloudProvider(t *testing.T) {
-	s, store := newTestServer(t)
-	m := refinableMeeting(t, s, store)
-	var sent struct {
-		Title, Transcript string
-	}
-	quotaLeft := true
-	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer tok" {
-			t.Errorf("unexpected %s %s auth=%q", r.Method, r.URL.Path, r.Header.Get("Authorization"))
-		}
-		if r.URL.Path == "/v1/summarize/quota" {
-			// Quota says there's room, so the second call below reaches
-			// /v1/summarize's own 429.
-			fmt.Fprint(w, `{"remaining_today":5,"limit":5,"reset_at":"2026-09-29T00:00:00Z"}`)
-			return
-		}
-		if r.URL.Path != "/v1/summarize" {
-			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
-		}
-		json.NewDecoder(r.Body).Decode(&sent)
-		if !quotaLeft {
-			w.WriteHeader(http.StatusTooManyRequests)
-			fmt.Fprint(w, `{"error":"quota_exceeded","reset_at":"2026-09-29T00:00:00Z"}`)
-			return
-		}
-		fmt.Fprint(w, `{"summary":"cloud summary","participants":[],"decisions":[],"action_items":[{"text":"ship"}],"remaining_today":4}`)
-	}))
-	defer cloud.Close()
-	s.newCloudClient = func() *cloudsync.Client { return cloudsync.NewClient(cloud.URL) }
-	s.cloud = &cloudState{email: "a@b.c", sessionToken: "tok"}
-	s.cfg.Summary.Provider = summarize.ProviderCloud
-	s.cfg.Summary.CloudConsent = true
-
-	w := do(t, s, "POST", "/api/meetings/"+m.ID+"/refine", "")
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
-	}
-	var got meeting.Meeting
-	decode(t, w, &got)
-	if !got.Refined || got.Summary != "cloud summary" || len(got.ActionItems) != 1 {
-		t.Fatalf("meeting = %+v", got)
-	}
-	// The batch (v2) transcript is what gets summarized.
-	if sent.Title != "Standup" || !strings.Contains(sent.Transcript, "final hello") || strings.Contains(sent.Transcript, "live hello") {
-		t.Fatalf("sent = %+v", sent)
-	}
-
-	quotaLeft = false
-	w = do(t, s, "POST", "/api/meetings/"+m.ID+"/refine", "")
-	var v refineErrBody
-	decode(t, w, &v)
-	if w.Code != http.StatusTooManyRequests || v.Kind != "quota_exceeded" || v.ResetAt == nil || *v.ResetAt != "2026-09-29T00:00:00Z" {
-		t.Fatalf("quota: status = %d, body = %+v", w.Code, v)
 	}
 }
 
@@ -264,47 +174,27 @@ func TestRefineWithOllamaProvider(t *testing.T) {
 }
 
 // TestRefineReadinessSkipsBatchPass: a summary that can't run (Ollama
-// down or missing the model, cloud logged out or out of quota) answers
-// at once, without building a batch engine or calling the summarizer.
+// down or missing the model) answers at once, without building a batch engine or calling the summarizer.
 func TestRefineReadinessSkipsBatchPass(t *testing.T) {
-	quotaZero := func(t *testing.T, s *Server) {
-		cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/v1/summarize/quota" {
-				t.Errorf("meeting data sent to %s despite no quota", r.URL.Path)
-			}
-			fmt.Fprint(w, `{"remaining_today":0,"limit":5,"reset_at":"2026-09-29T00:00:00Z"}`)
-		}))
-		t.Cleanup(cloud.Close)
-		s.newCloudClient = func() *cloudsync.Client { return cloudsync.NewClient(cloud.URL) }
-		s.cloud = &cloudState{email: "a@b.c", sessionToken: "tok"}
-		s.cfg.Summary.Provider = summarize.ProviderCloud
-		s.cfg.Summary.CloudConsent = true
-	}
 	for _, tc := range []struct {
-		name    string
-		setup   func(*testing.T, *Server)
-		status  int
-		kind    string
-		reason  string
-		resetAt string
+		name   string
+		setup  func(*testing.T, *Server)
+		status int
+		kind   string
+		reason string
 	}{
 		{"ollama down", func(t *testing.T, s *Server) {
 			down := httptest.NewServer(http.NotFoundHandler())
 			down.Close()
 			s.cfg.Translate.Host = down.URL
 			s.cfg.Summary.OllamaModel = "qwen3.5:9b"
-		}, http.StatusServiceUnavailable, "summary_not_ready", "Ollama isn't running. Install or start Ollama, then check again.", ""},
+		}, http.StatusServiceUnavailable, "summary_not_ready", "Ollama isn't running. Install or start Ollama, then check again."},
 		{"model missing", func(t *testing.T, s *Server) {
 			ollama := fakeOllamaTagsServer(t, "translategemma:4b")
 			t.Cleanup(ollama.Close)
 			s.cfg.Translate.Host = ollama.URL
 			s.cfg.Summary.OllamaModel = "qwen3.5:9b"
-		}, http.StatusServiceUnavailable, "summary_not_ready", "The summary model qwen3.5:9b isn't downloaded yet.", ""},
-		{"cloud logged out", func(t *testing.T, s *Server) {
-			s.cfg.Summary.Provider = summarize.ProviderCloud
-			s.cfg.Summary.CloudConsent = true
-		}, http.StatusServiceUnavailable, "summary_not_ready", "Log in to CatchM Cloud in Settings → Cloud sync to use cloud summaries.", ""},
-		{"cloud quota used up", quotaZero, http.StatusTooManyRequests, "quota_exceeded", "You've used today's free cloud summaries.", "2026-09-29T00:00:00Z"},
+		}, http.StatusServiceUnavailable, "summary_not_ready", "The summary model qwen3.5:9b isn't downloaded yet."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, store := newTestServer(t)
@@ -313,8 +203,8 @@ func TestRefineReadinessSkipsBatchPass(t *testing.T) {
 			engines := countBatchEngine(s)
 			var summarized atomic.Int32
 			next := s.newSummarizer
-			s.newSummarizer = func(cfg *config.Config, auth summarize.CloudAuth) (summarize.Summarizer, error) {
-				sum, err := next(cfg, auth)
+			s.newSummarizer = func(cfg *config.Config) (summarize.Summarizer, error) {
+				sum, err := next(cfg)
 				if err != nil {
 					return nil, err
 				}
@@ -331,9 +221,6 @@ func TestRefineReadinessSkipsBatchPass(t *testing.T) {
 			if w.Code != tc.status || v.Kind != tc.kind || v.Error != tc.reason {
 				t.Fatalf("status = %d, body = %+v", w.Code, v)
 			}
-			if tc.resetAt == "" && v.ResetAt != nil || tc.resetAt != "" && (v.ResetAt == nil || *v.ResetAt != tc.resetAt) {
-				t.Fatalf("reset_at = %v, want %q", v.ResetAt, tc.resetAt)
-			}
 			if engines.Load() != 0 || summarized.Load() != 0 {
 				t.Fatalf("batch engines built = %d, summaries = %d; want 0", engines.Load(), summarized.Load())
 			}
@@ -344,31 +231,6 @@ func TestRefineReadinessSkipsBatchPass(t *testing.T) {
 				t.Fatal("refined set although the summary wasn't ready")
 			}
 		})
-	}
-}
-
-// TestRefineProceedsWhenQuotaUnreachable: a failing quota endpoint
-// doesn't block refine; /v1/summarize itself is the authority.
-func TestRefineProceedsWhenQuotaUnreachable(t *testing.T) {
-	s, store := newTestServer(t)
-	m := refinableMeeting(t, s, store)
-	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/summarize/quota" {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		fmt.Fprint(w, `{"summary":"cloud summary","participants":[],"decisions":[],"action_items":[],"remaining_today":4}`)
-	}))
-	defer cloud.Close()
-	s.newCloudClient = func() *cloudsync.Client { return cloudsync.NewClient(cloud.URL) }
-	s.cloud = &cloudState{email: "a@b.c", sessionToken: "tok"}
-	s.cfg.Summary.Provider = summarize.ProviderCloud
-	s.cfg.Summary.CloudConsent = true
-	engines := countBatchEngine(s)
-
-	w := do(t, s, "POST", "/api/meetings/"+m.ID+"/refine", "")
-	if w.Code != http.StatusOK || engines.Load() != 1 {
-		t.Fatalf("status = %d, engines = %d, body = %s", w.Code, engines.Load(), w.Body.String())
 	}
 }
 
@@ -388,13 +250,6 @@ type summaryStatusBody struct {
 		Model     string `json:"model"`
 		Installed bool   `json:"installed"`
 	} `json:"ollama"`
-	Cloud *struct {
-		LoggedIn       bool   `json:"logged_in"`
-		Consent        bool   `json:"consent"`
-		RemainingToday *int   `json:"remaining_today"`
-		Limit          *int   `json:"limit"`
-		ResetAt        string `json:"reset_at"`
-	} `json:"cloud"`
 	OpenAI *struct {
 		Configured bool `json:"configured"`
 	} `json:"openai"`
@@ -457,49 +312,6 @@ func TestSummaryStatusSystem(t *testing.T) {
 	}
 }
 
-func TestSummaryStatusCloud(t *testing.T) {
-	s, _ := newTestServer(t)
-	s.cfg.Summary.Provider = summarize.ProviderCloud
-
-	v := getSummaryStatus(t, s)
-	if v.Ready || v.Reason == nil || v.Cloud == nil || v.Cloud.LoggedIn || v.Cloud.RemainingToday != nil {
-		t.Fatalf("logged out: %+v cloud=%+v", v, v.Cloud)
-	}
-
-	remaining := 4
-	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/summarize/quota" || r.Header.Get("Authorization") != "Bearer tok" {
-			t.Errorf("unexpected %s auth=%q", r.URL.Path, r.Header.Get("Authorization"))
-		}
-		fmt.Fprintf(w, `{"remaining_today":%d,"limit":5,"reset_at":"2026-09-29T00:00:00Z"}`, remaining)
-	}))
-	s.newCloudClient = func() *cloudsync.Client { return cloudsync.NewClient(cloud.URL) }
-	s.cloud = &cloudState{email: "a@b.c", sessionToken: "tok"}
-
-	v = getSummaryStatus(t, s)
-	if v.Ready || v.Reason == nil || !v.Cloud.LoggedIn || v.Cloud.Consent {
-		t.Fatalf("no consent: %+v cloud=%+v", v, v.Cloud)
-	}
-
-	s.cfg.Summary.CloudConsent = true
-	v = getSummaryStatus(t, s)
-	if !v.Ready || v.Reason != nil || v.Cloud.RemainingToday == nil || *v.Cloud.RemainingToday != 4 || *v.Cloud.Limit != 5 || v.Cloud.ResetAt != "2026-09-29T00:00:00Z" {
-		t.Fatalf("ready: %+v cloud=%+v", v, v.Cloud)
-	}
-
-	remaining = 0
-	v = getSummaryStatus(t, s)
-	if v.Ready || v.Reason == nil {
-		t.Fatalf("quota used up: %+v", v)
-	}
-
-	cloud.Close()
-	v = getSummaryStatus(t, s)
-	if !v.Ready || v.Cloud.RemainingToday != nil || v.Cloud.Limit != nil || v.Cloud.ResetAt != "" {
-		t.Fatalf("quota unreachable should omit quota fields: %+v cloud=%+v", v, v.Cloud)
-	}
-}
-
 func TestSummaryStatusOpenAI(t *testing.T) {
 	s, _ := newTestServer(t)
 	s.cfg.Summary.Provider = summarize.ProviderOpenAI
@@ -550,7 +362,6 @@ func TestConfigLLMRedactionAndPartialPut(t *testing.T) {
 	type body struct {
 		Summary struct {
 			Provider string `json:"provider"`
-			Consent  bool   `json:"cloud_consent"`
 		} `json:"summary"`
 		LLM struct {
 			Preset      string `json:"preset"`
@@ -581,9 +392,8 @@ func TestConfigLLMRedactionAndPartialPut(t *testing.T) {
 		t.Fatalf("fast model should fall back to the strong one: %+v", v.LLM.Resolved)
 	}
 
-	// Omitted or blank key keeps the stored one; consent toggles both ways.
+	// Omitted or blank key keeps the stored one.
 	for _, b := range []string{
-		`{"summary":{"cloud_consent":true}}`,
 		`{"llm":{"api_key":""}}`,
 		`{"engine":"whisper"}`,
 	} {
@@ -594,14 +404,6 @@ func TestConfigLLMRedactionAndPartialPut(t *testing.T) {
 			t.Fatalf("put %s lost fields: %+v", b, v)
 		}
 	}
-	if !get().Summary.Consent {
-		t.Fatal("cloud_consent true not saved")
-	}
-	do(t, s, "PUT", "/api/config", `{"summary":{"cloud_consent":false}}`)
-	if get().Summary.Consent {
-		t.Fatal("cloud_consent false not saved")
-	}
-
 	onDisk, err := config.Load()
 	if err != nil {
 		t.Fatal(err)
