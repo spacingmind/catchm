@@ -51,6 +51,8 @@ type Server struct {
 
 	mu        sync.Mutex
 	pipelines map[string]*pipeline.Pipeline
+	// held counts the jobs writing each meeting's files. See hold.
+	held map[string]int
 
 	// pair is the sync with another computer. See pair.go.
 	pair pairing
@@ -92,6 +94,7 @@ func New(surface *tools.Surface, cfg *config.Config) *Server {
 		newTranslator: buildTranslator,
 		newSummarizer: summarize.New,
 		pipelines:     map[string]*pipeline.Pipeline{},
+		held:          map[string]int{},
 	}
 	surface.SetSelf(func() meeting.Self {
 		s.mu.Lock()
@@ -505,6 +508,13 @@ const (
 // microphone but computer audio started: the meeting records computer
 // audio only rather than nothing (a Mac mini has no built-in mic).
 func (s *Server) startPipeline(id, device, engineName string, opts stt.Options, mode SourceMode) (captureErr string, kind CaptureErrorKind, micErr string) {
+	// Until stopPipeline, so the recording is never copied half-written.
+	release := s.hold(id)
+	defer func() {
+		if captureErr != "" {
+			release()
+		}
+	}()
 	engine, err := s.newEngine(engineName, s.cfg)
 	if err != nil {
 		if isMissingKey(err) {
@@ -643,7 +653,31 @@ func (s *Server) stopPipeline(id string) {
 	s.mu.Unlock()
 	if p != nil {
 		_ = p.Stop()
+		s.release(id)
 	}
+}
+
+// hold marks a meeting whose files a longer job is writing (a recording,
+// a transcription, a summary), so a sync leaves it alone until release.
+func (s *Server) hold(id string) (release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.held[id]++
+	return func() { s.release(id) }
+}
+
+func (s *Server) release(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.held[id]--; s.held[id] <= 0 {
+		delete(s.held, id)
+	}
+}
+
+func (s *Server) isHeld(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.held[id] > 0
 }
 
 // newEngine builds an stt.StreamEngine by name, falling back to cfg's

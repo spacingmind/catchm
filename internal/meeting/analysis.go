@@ -19,6 +19,8 @@ var ErrNoAnalysis = errors.New("meeting has no analysis")
 // WriteAnalysis atomically replaces the meeting's analysis.json with
 // data (a tmp file, then rename).
 func (s *Store) WriteAnalysis(id string, data []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, err := s.Get(id); err != nil {
 		return err
 	}

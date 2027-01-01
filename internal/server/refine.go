@@ -247,6 +247,7 @@ func (s *Server) handleRefine(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	defer s.hold(id)()
 	if err := batch.Refine(r.Context(), s.surface.Store(), id, engine, translator); err != nil {
 		respondRefineErr(w, err)
 		return
@@ -467,6 +468,7 @@ func (s *Server) handleImportMeeting(w http.ResponseWriter, r *http.Request) {
 		respondErr(w, err)
 		return
 	}
+	defer s.hold(m.ID)()
 	if err := s.surface.EndMeeting(m.ID); err != nil {
 		respondErr(w, err)
 		return

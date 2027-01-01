@@ -52,3 +52,35 @@ func TestLoopbackOnly(t *testing.T) {
 		t.Errorf("explicit LAN address: %d", w.Code)
 	}
 }
+
+// Only the app's own pages, and programs that aren't browsers, may change
+// anything.
+func TestGuardRefusesOtherSites(t *testing.T) {
+	for _, addr := range []string{defaultAddr, "0.0.0.0:4649"} {
+		h := guardFor(addr, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+		for _, c := range []struct {
+			name, host, origin, site string
+			want                     int
+		}{
+			{"another site", "127.0.0.1:4649", "https://evil.example", "cross-site", http.StatusForbidden},
+			{"another site, old browser", "127.0.0.1:4649", "https://evil.example", "", http.StatusForbidden},
+			{"another local server", "localhost:4649", "http://localhost:3000", "same-site", http.StatusForbidden},
+			{"the app", "127.0.0.1:4649", "http://127.0.0.1:4649", "same-origin", http.StatusNoContent},
+			{"the Vite dev proxy", "localhost:5173", "http://localhost:5173", "same-origin", http.StatusNoContent},
+			{"curl", "127.0.0.1:4649", "", "", http.StatusNoContent},
+		} {
+			r := httptest.NewRequest(http.MethodPost, "/api/pair/join", nil)
+			r.Host = c.host
+			for k, v := range map[string]string{"Origin": c.origin, "Sec-Fetch-Site": c.site} {
+				if v != "" {
+					r.Header.Set(k, v)
+				}
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != c.want {
+				t.Errorf("%s on %s: %d, want %d", c.name, addr, w.Code, c.want)
+			}
+		}
+	}
+}

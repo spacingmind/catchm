@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -396,6 +397,12 @@ func TestReceiverRejectsUnsafeNames(t *testing.T) {
 		{ID: "abc", Kind: kindAudio, Files: []fileInfo{{"audio.wav/../../x", 1}}},
 		{ID: "abc", Kind: kindAnalysis, Files: []fileInfo{{docFile, 1}}},
 		{ID: "abc", Kind: kindMeeting, Files: []fileInfo{{docFile, -1}}},
+		{ID: "abc", Kind: kindMeeting, Files: []fileInfo{{docFile, maxCoreSize + 1}}},
+		{ID: "abc", Kind: kindMeeting, Files: []fileInfo{{docFile, 1}, {transcriptFile, math.MaxInt64}, {batchFile, math.MaxInt64}}},
+		{ID: "abc", Kind: kindAudio, Files: []fileInfo{{"audio.wav", math.MaxInt64}}},
+		{ID: "abc", Kind: kindAudio},
+		{ID: "abc", Kind: kindAudio, Files: []fileInfo{{"audio.wav", 0}, {"audio.mp3", 0}}},
+		{ID: "abc", Kind: kindAnalysis},
 	} {
 		s.expect[stepKey(m.ID, m.Kind)] = step{id: m.ID, kind: m.Kind}
 		if err := s.receiveItem(m); !errors.Is(err, errProtocol) {

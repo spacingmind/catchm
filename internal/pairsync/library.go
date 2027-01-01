@@ -40,14 +40,17 @@ type entry struct {
 	ID string `json:"id"`
 	// Sum identifies the core files' content; Base is Sum as it was on
 	// both computers after their last sync, "" if never.
-	Sum  string `json:"sum"`
+	Sum  string `json:"sum,omitempty"`
 	Base string `json:"base,omitempty"`
 	Mod  int64  `json:"mod"` // last edit, Unix ms
 	Size int64  `json:"size"`
-	// Busy: being recorded right now, so leave it alone.
+	// Busy: being recorded or transcribed right now, so leave it alone.
 	Busy bool `json:"busy,omitempty"`
+	// Gone: not here any more; only ID and Base are set.
+	Gone bool `json:"gone,omitempty"`
 
 	Analysis     string `json:"analysis,omitempty"` // checksum; "" if none
+	AnalysisBase string `json:"analysis_base,omitempty"`
 	AnalysisMod  int64  `json:"analysis_mod,omitempty"`
 	AnalysisSize int64  `json:"analysis_size,omitempty"`
 
@@ -61,6 +64,31 @@ type library struct {
 }
 
 func (l library) path(id, name string) string { return filepath.Join(l.store.Root(), id, name) }
+
+func (l library) isBusy(id string) bool { return l.busy != nil && l.busy(id) }
+
+// exists reports whether the meeting is here (and wasn't just deleted).
+func (l library) exists(id string) bool {
+	_, err := os.Stat(l.path(id, docFile))
+	return err == nil
+}
+
+const tmpPrefix = ".incoming-"
+
+// tmp is where a file is put together before it's moved in place. It's
+// next to the meetings rather than inside one, so that deleting the
+// meeting halfway doesn't leave, or bring back, a folder without one.
+func (l library) tmp(id, name string) string {
+	return filepath.Join(l.store.Root(), tmpPrefix+id+"-"+name)
+}
+
+// sweep removes what a sync that was killed left behind.
+func (l library) sweep() {
+	left, _ := filepath.Glob(filepath.Join(l.store.Root(), tmpPrefix+"*"))
+	for _, p := range left {
+		_ = os.Remove(p)
+	}
+}
 
 // core is a meeting's content files (absent or empty ones left out) and
 // when they were last edited.
@@ -113,9 +141,27 @@ func (c core) size() (n int64) {
 	return n
 }
 
-// entries lists every meeting. Unreadable folders are left out, as the
-// app itself does.
-func (l library) entries(base map[string]string) (map[string]entry, error) {
+func checksum(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// readAnalysis returns a meeting's analysis and its checksum, "" if it
+// has none.
+func (l library) readAnalysis(id string) ([]byte, string, error) {
+	data, err := os.ReadFile(l.path(id, analysisFile))
+	if errors.Is(err, os.ErrNotExist) || err == nil && len(data) == 0 {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return data, checksum(data), nil
+}
+
+// entries lists every meeting, and those st remembers that are gone.
+// Unreadable folders are left out, as the app itself does.
+func (l library) entries(st peerState) (map[string]entry, error) {
 	meetings, err := l.store.List()
 	if err != nil {
 		return nil, err
@@ -129,10 +175,12 @@ func (l library) entries(base map[string]string) (map[string]entry, error) {
 		if err != nil {
 			continue
 		}
-		e := entry{ID: m.ID, Sum: c.sum(), Base: base[m.ID], Mod: c.mod, Size: c.size(), Busy: l.busy != nil && l.busy(m.ID)}
-		if data, err := os.ReadFile(l.path(m.ID, analysisFile)); err == nil {
-			sum := sha256.Sum256(data)
-			e.Analysis, e.AnalysisSize = hex.EncodeToString(sum[:]), int64(len(data))
+		e := entry{
+			ID: m.ID, Sum: c.sum(), Base: st.Meetings[m.ID], AnalysisBase: st.Analyses[m.ID],
+			Mod: c.mod, Size: c.size(), Busy: l.isBusy(m.ID),
+		}
+		if data, sum, err := l.readAnalysis(m.ID); err == nil && sum != "" {
+			e.Analysis, e.AnalysisSize = sum, int64(len(data))
 			if st, err := os.Stat(l.path(m.ID, analysisFile)); err == nil {
 				e.AnalysisMod = st.ModTime().UnixMilli()
 			}
@@ -144,12 +192,17 @@ func (l library) entries(base map[string]string) (map[string]entry, error) {
 		}
 		out[m.ID] = e
 	}
+	for id, sum := range st.Meetings {
+		if _, here := out[id]; !here && idRE.MatchString(id) {
+			out[id] = entry{ID: id, Base: sum, Gone: true}
+		}
+	}
 	return out, nil
 }
 
 // applyCore makes a received version the local one. The local version is
 // kept as conflict-<time> files when keep says so.
-func (l library) applyCore(id string, c core, keep, dropAnalysis bool) error {
+func (l library) applyCore(id string, c core, keep bool) error {
 	if len(c.files[docFile]) == 0 {
 		return errProtocol
 	}
@@ -157,7 +210,7 @@ func (l library) applyCore(id string, c core, keep, dropAnalysis bool) error {
 		return err
 	}
 	if keep {
-		if err := l.keepConflict(id); err != nil {
+		if err := l.keepCopy(id, coreFiles...); err != nil {
 			return err
 		}
 	}
@@ -173,19 +226,17 @@ func (l library) applyCore(id string, c core, keep, dropAnalysis bool) error {
 			return err
 		}
 	}
-	// analysis.json is derived from the summary in meeting.md, so one
-	// the winning version doesn't have is stale.
-	if dropAnalysis {
-		return removeIfExists(l.path(id, analysisFile))
-	}
 	return nil
 }
 
-func (l library) keepConflict(id string) error {
+var copySuffix = map[string]string{
+	docFile: ".md", transcriptFile: ".jsonl", batchFile: ".v2.jsonl", analysisFile: ".analysis.json",
+}
+
+// keepCopy saves files about to be replaced as conflict-<time> files.
+func (l library) keepCopy(id string, names ...string) error {
 	ts := time.Now().UnixMilli()
-	for name, suffix := range map[string]string{
-		docFile: ".md", transcriptFile: ".jsonl", batchFile: ".v2.jsonl", analysisFile: ".analysis.json",
-	} {
+	for _, name := range names {
 		data, err := os.ReadFile(l.path(id, name))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -193,7 +244,7 @@ func (l library) keepConflict(id string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(l.path(id, fmt.Sprintf("conflict-%d%s", ts, suffix)), data, 0o600); err != nil {
+		if err := os.WriteFile(l.path(id, fmt.Sprintf("conflict-%d%s", ts, copySuffix[name])), data, 0o600); err != nil {
 			return err
 		}
 	}
@@ -203,7 +254,7 @@ func (l library) keepConflict(id string) error {
 // write replaces one file in a meeting's folder in a single step and
 // keeps the original edit time, which decides later conflicts.
 func (l library) write(id, name string, data []byte, mod int64) error {
-	tmp := l.path(id, ".incoming-"+name)
+	tmp := l.tmp(id, name)
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
@@ -230,11 +281,26 @@ func removeIfExists(path string) error {
 }
 
 // peerState is what this computer remembers about one other computer:
-// each meeting's checksum when they last agreed. No secrets.
+// the checksums of each meeting and its analysis when they last agreed.
+// No secrets.
 type peerState struct {
 	Name     string            `json:"name"`
 	LastSync time.Time         `json:"last_sync"`
 	Meetings map[string]string `json:"meetings"`
+	Analyses map[string]string `json:"analyses"`
+}
+
+// agree records what both computers now have.
+func (st *peerState) agree(id string, k kind, sum string) {
+	m := st.Meetings
+	if k == kindAnalysis {
+		m = st.Analyses
+	}
+	if sum == "" {
+		delete(m, id)
+		return
+	}
+	m[id] = sum
 }
 
 func statePath(dir, peerID string) string { return filepath.Join(dir, "pair-"+peerID+".json") }
@@ -248,6 +314,9 @@ func loadState(dir, peerID string) peerState {
 	}
 	if st.Meetings == nil {
 		st.Meetings = map[string]string{}
+	}
+	if st.Analyses == nil {
+		st.Analyses = map[string]string{}
 	}
 	return st
 }

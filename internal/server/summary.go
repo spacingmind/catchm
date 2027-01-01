@@ -218,6 +218,7 @@ func (s *Server) handleFindFlows(w http.ResponseWriter, r *http.Request) {
 		respondSummaryErr(w, &summarize.Error{Kind: summarize.KindNotReady, Message: "Finding flows isn't available with this summary provider."})
 		return
 	}
+	defer s.hold(id)()
 	a, err := summarize.FindMeetingFlows(r.Context(), s.surface.Store(), id, ff)
 	switch {
 	case errors.Is(err, meeting.ErrNoAnalysis):

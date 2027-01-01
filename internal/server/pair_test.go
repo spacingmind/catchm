@@ -24,13 +24,14 @@ func pairCall(t *testing.T, s *Server, method, path, body string) (int, pairStat
 
 func waitPair(t *testing.T, s *Server, ok func(pairStatus) bool) pairStatus {
 	t.Helper()
+	var st pairStatus
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if _, st := pairCall(t, s, http.MethodGet, "/api/pair", ""); ok(st) {
+		if _, st = pairCall(t, s, http.MethodGet, "/api/pair", ""); ok(st) {
 			return st
 		}
 	}
-	t.Fatal("timed out")
-	return pairStatus{}
+	t.Fatalf("timed out in %+v", st)
+	return st
 }
 
 func inState(state string) func(pairStatus) bool {

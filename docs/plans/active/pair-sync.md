@@ -36,14 +36,23 @@ computers at that moment, and **the server never keeps anything**.
    counter nonce, so messages can't be replayed, dropped or reordered.
 4. **Whole library.** Meeting files (`meeting.md`, both transcripts),
    `analysis.json` and `audio.*`. Settings and API keys never sync. A
-   meeting being recorded is skipped.
-5. **Merging.** Each computer remembers, per peer, the checksum both sides
-   had after the last sync.
-   - Only one side changed since: that side wins.
-   - Both changed: the newer edit wins; the other version is kept as
+   meeting being recorded, transcribed or summarized on either side is
+   skipped until the next sync.
+5. **Merging.** Each computer remembers, per peer, the checksums both sides
+   had after the last sync, and sends them with its list.
+   - A side is ahead when the version it started from is exactly what the
+     other side has now: that side wins. Its own history alone isn't
+     trusted, because a copied or restored CatchM folder brings along a
+     history that isn't its own.
+   - Neither is ahead: the newer edit wins; the other version is kept as
      `conflict-*` files in the meeting's folder.
+   - `analysis.json` merges by itself, since finding flows changes only
+     that. When the meeting itself conflicts, it follows the winner.
    - Deleted on one side since the last sync: neither deleted on the other
-     nor brought back, unless the other side changed it.
+     nor brought back, unless the other side changed it. The list names
+     deleted meetings with the version that was deleted.
+   - Edits and deletions made while a sync runs count: the store's lock
+     keeps them apart from incoming versions.
 6. **Flow control.** At most 4 MiB unacknowledged, so the relay never
    buffers more than that per direction.
 7. **Old versions keep working.** The account endpoints and their data stay
@@ -58,6 +67,8 @@ computers at that moment, and **the server never keeps anything**.
 - [x] A wrong code fails on both sides and the code can't be reused.
 - [x] Cancelling or losing the connection leaves no half-written meeting;
       running again continues with what's missing.
+- [x] A sync that runs into the start or end of a recording, an edit or a
+      deletion loses nothing and copies nothing half-written.
 - [x] The relay stores nothing and refuses a third computer.
 - [x] No account UI, API, code or text left in the app, README or site.
 - [x] UI in English and Vietnamese, checked in a browser.

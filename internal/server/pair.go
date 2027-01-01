@@ -194,12 +194,8 @@ func (s *Server) pairOptions() (pairsync.Options, error) {
 		RelayURL:   relay,
 		DeviceID:   id,
 		DeviceName: name,
-		Busy: func(id string) bool {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			return s.pipelines[id] != nil
-		},
-		FreeBytes: func() int64 { return sysinfo.FreeBytes(store.Root()) },
+		Busy:       s.isHeld,
+		FreeBytes:  func() int64 { return sysinfo.FreeBytes(store.Root()) },
 		OnProgress: func(p pairsync.Progress) {
 			s.pair.mu.Lock()
 			defer s.pair.mu.Unlock()
