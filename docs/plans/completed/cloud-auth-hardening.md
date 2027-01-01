@@ -1,6 +1,6 @@
 # Plan: CatchM Cloud auth hardening
 
-- Status: superseded by `docs/plans/active/pair-sync.md` (accounts were removed from the
+- Status: superseded by `docs/plans/completed/pair-sync.md` (accounts were removed from the
   app). Kept for the server, which still serves installed versions.
 - Created: 2026-11-27
 - Repos:

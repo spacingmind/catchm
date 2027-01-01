@@ -1,7 +1,7 @@
 // Package pairsync copies a whole CatchM library between two computers
 // that are both open, paired by a short one-time code. The server only
 // relays encrypted messages between them and stores nothing. See
-// docs/plans/active/pair-sync.md for the design.
+// docs/plans/completed/pair-sync.md for the design.
 package pairsync
 
 import (

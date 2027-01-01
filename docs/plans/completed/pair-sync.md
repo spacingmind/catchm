@@ -1,6 +1,6 @@
 # Plan: sync two computers with a pairing code
 
-- Status: in progress
+- Status: completed (2027-01-02, v0.9.0)
 - Created: 2026-12-31
 - Replaces: CatchM Cloud accounts and cloud sync
   (`docs/cloud-sync-architecture.md`,
@@ -72,3 +72,16 @@ computers at that moment, and **the server never keeps anything**.
 - [x] The relay stores nothing and refuses a third computer.
 - [x] No account UI, API, code or text left in the app, README or site.
 - [x] UI in English and Vietnamese, checked in a browser.
+
+## Validation (2027-01-02)
+
+- The Windows installer's app and a Mac, over the Internet through the live
+  relay: three syncs, each side hosting, with edits on both. All 24 files
+  were identical afterwards and the third sync moved nothing.
+- An independent review found seven faults (lost or half-copied data around
+  recordings, edits and deletions, a copied home folder, a cross-site
+  request, a malformed item). All are fixed, each with a test that fails
+  without its fix.
+- Random edits, deletions and syncs on three simulated computers: 400 runs
+  of 200 steps, nothing lost.
+- Not checked: a sync while a real microphone is recording.
