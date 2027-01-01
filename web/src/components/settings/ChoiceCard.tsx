@@ -73,7 +73,7 @@ export function ChoiceCard({
         ) : (
           <span className="block text-sm font-medium">{title}</span>
         )}
-        <span id={`${id}-desc`} className="block text-sm text-muted-foreground">
+        <span id={`${id}-desc`} className="mt-0.5 block text-sm text-muted-foreground">
           {description}
           {extra}
           {disabled && reason && <span className="mt-1 block font-medium text-foreground">{reason}</span>}

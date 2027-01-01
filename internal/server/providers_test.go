@@ -149,14 +149,14 @@ func TestDeepgramRegistered(t *testing.T) {
 
 	m := &meeting.Meeting{Engine: "deepgram"}
 	unreachableWhisper(s)
-	if got, err := selectRefineEngine(context.Background(), s.cfg, m, "auto"); err != nil || got != "deepgram" {
+	if got, err := selectRefineEngine(context.Background(), s.cfg, m, "wav", "auto"); err != nil || got != "deepgram" {
 		t.Fatalf("auto refine engine = %q, %v", got, err)
 	}
 	s.cfg.Deepgram.APIKey = ""
 	if _, err := newEngine("deepgram", s.cfg); !isMissingKey(err) || !strings.Contains(err.Error(), "Deepgram API key is not set") {
 		t.Fatalf("missing key err = %v", err)
 	}
-	if _, err := selectRefineEngine(context.Background(), s.cfg, m, "deepgram"); err == nil {
+	if _, err := selectRefineEngine(context.Background(), s.cfg, m, "wav", "deepgram"); err == nil {
 		t.Fatal("explicit deepgram without a key was accepted")
 	}
 }

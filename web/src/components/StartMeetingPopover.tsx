@@ -45,12 +45,14 @@ import { activeLocale } from "@/i18n"
 import { languageLabel, sortedLanguageCodes } from "@/lib/languages"
 import {
   engineHasKey,
+  engineOffered,
   engineOptionName,
   engineTranslates,
   toEngine,
   translateNeed,
   translatingEngineNames,
   visibleEngines,
+  sttNeed,
 } from "@/lib/setup"
 import { choiceProject, readLastProject, refreshProjects, useProjects, writeLastProject, type ProjectChoice } from "@/lib/projects"
 import { readStartPrefs, writeStartPrefs, type StartPrefs } from "@/lib/startPrefs"
@@ -87,7 +89,8 @@ export function StartMeetingPopover({ open, onOpenChange, onStarted, anchor, onO
   const [systemReason, setSystemReason] = useState("")
   const [device, setDevice] = useState(readDevicePref)
   const [devices, setDevices] = useState<Device[]>([])
-  const [engine, setEngine] = useState<SttEngine>(last.engine ?? "whisper")
+  // The engine picked here; null follows Settings.
+  const [picked, setPicked] = useState<SttEngine | null>(null)
   const [configEngine, setConfigEngine] = useState<SttEngine>("whisper")
   // Engines the user can pick from: the setup shows them and, for a
   // cloud engine, its key is set (null until the config loads).
@@ -169,22 +172,23 @@ export function StartMeetingPopover({ open, onOpenChange, onStarted, anchor, onO
 
   // Engine is only a real choice when more than one is pickable (the
   // setup shows it and its key is set); otherwise the config engine runs
-  // unselected. A remembered engine that's no longer pickable falls back
-  // to the config engine.
-  const usableEngines = pickable ?? []
+  // unselected. The last pick is remembered until Settings changes; one
+  // that's no longer pickable falls back to the config engine.
+  const usableEngines = (pickable ?? []).filter((e) => engineOffered(e, configEngine, sttStatus))
+  const engine = picked ?? (last.engine && last.engineOver === configEngine ? last.engine : configEngine)
   const activeEngine = usableEngines.length > 1 && usableEngines.includes(engine) ? engine : configEngine
 
-  // Only an engine the status check positively reports as not ready
-  // blocks Start (and "Start anyway" still gets past it).
-  const engineStatus = sttStatus?.[activeEngine]
-  const sttBlocked = engineStatus?.ready === false
-  const sttWarning = sttBlocked
-    ? t("startMeeting.sttNotReady", { reason: engineStatus.reason || t("startMeeting.sttNotReadyFallback") })
-    : null
+  // Only an engine the status check positively reports as not ready for
+  // this meeting blocks Start.
+  const engineNeed = (e: SttEngine) => (sttStatus ? sttNeed(sttStatus, e, { lang, twoWay }) : null)
+  const sttReason = engineNeed(activeEngine)
+  const sttBlocked = sttReason !== null
+  const sttWarning = sttBlocked ? t("startMeeting.sttNotReady", { reason: sttReason }) : null
+  // "Start anyway" is for Whisper alone: it records while its server is
+  // down. The others can't even start, so there'd be no recording.
+  const canStartAnyway = sttBlocked && activeEngine === "whisper"
   // Another pickable engine that's ready, offered as "Use … instead".
-  const switchTo = sttBlocked
-    ? usableEngines.find((e) => e !== activeEngine && sttStatus?.[e]?.ready === true)
-    : undefined
+  const switchTo = sttBlocked ? usableEngines.find((e) => e !== activeEngine && engineNeed(e) === null) : undefined
 
   // A text translator only runs when translation is requested and the
   // engine can't translate itself (setup.ts engineTranslates; see
@@ -304,7 +308,7 @@ export function StartMeetingPopover({ open, onOpenChange, onStarted, anchor, onO
       writeLastProject(project)
       setProjectChoice({ name: project, isNew: false })
       void refreshProjects()
-      writeStartPrefs({ lang: lang.trim(), translateTo: translateTo.trim(), twoWay, engine: activeEngine })
+      writeStartPrefs({ lang: lang.trim(), translateTo: translateTo.trim(), twoWay, engine: activeEngine, engineOver: configEngine })
       writeStartedDevice(meeting.id, deviceForStart)
       onStarted(meeting)
       onOpenChange(false)
@@ -321,8 +325,12 @@ export function StartMeetingPopover({ open, onOpenChange, onStarted, anchor, onO
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
       {anchor && <PopoverAnchor virtualRef={anchor} />}
-      <PopoverContent className="w-96" collisionPadding={16}>
-        <form onSubmit={handleStart} className="grid gap-4" aria-busy={submitting || undefined}>
+      <PopoverContent
+        className="max-h-[var(--radix-popover-content-available-height)] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto p-4"
+        aria-label={t("sidebar.startMeeting")}
+        collisionPadding={16}
+      >
+        <form onSubmit={handleStart} className="grid grid-cols-1 gap-4" aria-busy={submitting || undefined}>
           <div className="grid gap-1.5">
             <Label htmlFor="start-title">{t("startMeeting.title")}</Label>
             <Input
@@ -401,20 +409,19 @@ export function StartMeetingPopover({ open, onOpenChange, onStarted, anchor, onO
             open={optionsOpen}
             onOpenChange={setOptionsOpen}
             label={
-              <>
+              <span className="min-w-0">
                 {t("startMeeting.options")}
-                <span className="min-w-0 truncate font-normal text-muted-foreground">
-                  <span aria-hidden="true">· </span>
+                <span className="block break-words text-xs font-normal text-muted-foreground">
                   {optionsSummary || t("startMeeting.defaults")}
                 </span>
-              </>
+              </span>
             }
           >
             <div className="grid gap-4">
               <div role="group" aria-labelledby="start-translation-label" className="grid gap-1.5">
                 <div className="flex items-center justify-between">
                   <span id="start-translation-label" className="text-sm font-medium">
-                    {t("startMeeting.translation")}
+                    {t("startMeeting.languages")}
                   </span>
                   <Toggle
                     size="sm"
@@ -432,7 +439,7 @@ export function StartMeetingPopover({ open, onOpenChange, onStarted, anchor, onO
                     <SelectTrigger
                       id="start-lang"
                       ref={langRef}
-                      className="w-40"
+                      className="min-w-0 flex-1"
                       aria-label={twoWay ? t("startMeeting.firstLanguage") : t("startMeeting.spokenLanguage")}
                       aria-invalid={pairError && !lang ? true : undefined}
                       aria-describedby={pairError ? "start-pair-error" : undefined}
@@ -440,7 +447,7 @@ export function StartMeetingPopover({ open, onOpenChange, onStarted, anchor, onO
                       <SelectValue placeholder={t("startMeeting.firstLanguage")} />
                     </SelectTrigger>
                     <SelectContent>
-                      {!twoWay && <SelectItem value={UNSET_LANG}>{t("startMeeting.detectAuto")}</SelectItem>}
+                      {!twoWay && <SelectItem value={UNSET_LANG}>{t("startMeeting.autoDetect")}</SelectItem>}
                       {sortedLanguageCodes().map((code) => (
                         <SelectItem key={code} value={code}>
                           {languageLabel(code)}
@@ -454,7 +461,7 @@ export function StartMeetingPopover({ open, onOpenChange, onStarted, anchor, onO
                   <Select value={translateTo || (twoWay ? undefined : UNSET_LANG)} onValueChange={changeTranslateTo}>
                     <SelectTrigger
                       id="start-translate-to"
-                      className="w-40"
+                      className="min-w-0 flex-1"
                       aria-label={twoWay ? t("startMeeting.secondLanguage") : t("startMeeting.translateInto")}
                       aria-invalid={pairError && !translateTo ? true : undefined}
                       aria-describedby={pairError ? "start-pair-error" : undefined}
@@ -482,7 +489,12 @@ export function StartMeetingPopover({ open, onOpenChange, onStarted, anchor, onO
               {usableEngines.length > 1 && (
                 <div className="grid gap-1.5">
                   <Label htmlFor="start-engine">{t("startMeeting.transcribeWith")}</Label>
-                  <Select value={activeEngine} onValueChange={(v) => setEngine(v as SttEngine)}>
+                  {/* key: as in the import dialog. */}
+                  <Select
+                    key={usableEngines.join()}
+                    value={activeEngine}
+                    onValueChange={(v) => setPicked(v as SttEngine)}
+                  >
                     <SelectTrigger id="start-engine" className="w-full" aria-describedby="start-engine-hint">
                       <SelectValue />
                     </SelectTrigger>
@@ -502,14 +514,14 @@ export function StartMeetingPopover({ open, onOpenChange, onStarted, anchor, onO
             </div>
           </Disclosure>
 
-          <div className="grid gap-1.5">
+          <div className={sttWarning ? "grid gap-1.5" : "contents"}>
             <StatusMessage id="start-stt-warning" tone="warning" className="break-words">
               {sttWarning}
             </StatusMessage>
             {sttBlocked && (
               <div className="flex flex-wrap gap-2">
                 {switchTo && (
-                  <Button type="button" size="sm" variant="outline" onClick={() => setEngine(switchTo)}>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setPicked(switchTo)}>
                     {t("startMeeting.useInstead", { engine: engineLabel(switchTo) })}
                   </Button>
                 )}
@@ -522,7 +534,7 @@ export function StartMeetingPopover({ open, onOpenChange, onStarted, anchor, onO
             )}
           </div>
 
-          <div className="grid gap-1.5">
+          <div className={translateWarning ? "grid gap-1.5" : "contents"}>
             <StatusMessage id="start-translate-warning" tone="warning" className="break-words">
               {translateWarning}
             </StatusMessage>
@@ -545,8 +557,9 @@ export function StartMeetingPopover({ open, onOpenChange, onStarted, anchor, onO
             {error}
           </StatusMessage>
 
-          <div className="flex justify-end gap-2">
-            {sttBlocked && (
+          {/* Stays in view when a short window makes the form scroll. */}
+          <div className="sticky -bottom-4 -mx-4 -mb-4 flex flex-wrap justify-end gap-2 bg-popover px-4 pt-2 pb-4">
+            {canStartAnyway && (
               <Button
                 type="button"
                 variant="ghost"

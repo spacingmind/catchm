@@ -19,7 +19,17 @@ import { Progress } from "@/components/ui/progress"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Toggle } from "@/components/ui/toggle"
 import { ArrowLeftRight } from "lucide-react"
-import { ApiError, getConfig, importRecording, type AppConfig, type CloudSttEngine, type Meeting, type SttEngine } from "@/lib/api"
+import {
+  ApiError,
+  getConfig,
+  getSttStatus,
+  importRecording,
+  type AppConfig,
+  type CloudSttEngine,
+  type Meeting,
+  type SttEngine,
+  type SttStatus,
+} from "@/lib/api"
 import { noAutofill } from "@/lib/inputProps"
 import type { TFunction } from "i18next"
 import { engineHint, engineLabel } from "@/lib/labels"
@@ -27,12 +37,14 @@ import { languageLabel, sortedLanguageCodes } from "@/lib/languages"
 import {
   CLOUD_ENGINES,
   engineKeySet,
+  engineOffered,
   engineOptionName,
   cloudPrivacy,
   fileCost,
   isCloudEngine,
   toEngine,
   visibleEngines,
+  sttNeed,
 } from "@/lib/setup"
 import { choiceProject, readLastProject, refreshProjects, useProjects, writeLastProject, type ProjectChoice } from "@/lib/projects"
 
@@ -103,6 +115,8 @@ export function ImportRecordingDialog({ open, onOpenChange, onImported, onOpenMe
   // Which engines the setup shows (Cloud hides Whisper, Self-host the
   // cloud engines) and which keys are set; null until it loads.
   const [config, setConfig] = useState<AppConfig | null>(null)
+  // For TinyASR: which languages it can do (null: unknown, never blocks).
+  const [sttStatus, setSttStatus] = useState<SttStatus | null>(null)
   const [duration, setDuration] = useState<number | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [progress, setProgress] = useState<number | null>(null)
@@ -130,6 +144,11 @@ export function ImportRecordingDialog({ open, onOpenChange, onImported, onOpenMe
       .catch(() => {
         if (!cancelled) setConfig(null)
       })
+    getSttStatus()
+      .then((st) => {
+        if (!cancelled) setSttStatus(st)
+      })
+      .catch(() => undefined)
     return () => {
       cancelled = true
     }
@@ -174,17 +193,26 @@ export function ImportRecordingDialog({ open, onOpenChange, onImported, onOpenMe
 
   // Before the config loads every engine is shown and none is blocked
   // (the server still rejects a missing key).
-  const shownEngines = visibleEngines(config?.setup ?? "")
+  const setupEngines = visibleEngines(config?.setup ?? "")
   const noKey = (e: SttEngine) => isCloudEngine(e) && config !== null && !engineKeySet(config, e)
-  const otherFormatsEngine = shownEngines.find((e) => e !== "whisper" && !noKey(e)) ?? shownEngines.find((e) => e !== "whisper")
+  // Like the Start popover: an engine without its key isn't listed (the
+  // button below leads to where keys go), unless it's the configured one.
+  const configured = toEngine(config?.engine ?? "")
+  const shownEngines = setupEngines.filter((e) => e === configured || (engineOffered(e, configured, sttStatus) && !noKey(e)))
+  // The engines on this computer only read WAV.
+  const otherFormatsEngine = setupEngines.find((e) => isCloudEngine(e) && !noKey(e)) ?? setupEngines.find(isCloudEngine)
   // Why an engine can't take this import, or undefined.
   const disabledReason = (e: SttEngine): string | undefined => {
     if (noKey(e)) return t("importRecording.noKey", { engine: engineLabel(e), provider: engineOptionName(e) })
-    if (e === "whisper" && file !== null && !isWav(file)) {
+    if (e === "tinyasr" && sttStatus) {
+      const need = sttNeed(sttStatus, e, { lang, twoWay })
+      if (need) return t("importRecording.engineNeed", { engine: engineLabel(e), reason: need })
+    }
+    if (!isCloudEngine(e) && file !== null && !isWav(file)) {
       // "Use …" only when there's another engine to use.
       return otherFormatsEngine
-        ? t("importRecording.whisperFormat", { engine: engineLabel(otherFormatsEngine) })
-        : t("importRecording.whisperWavConvert")
+        ? t("importRecording.whisperFormat", { local: engineLabel(e), engine: engineLabel(otherFormatsEngine) })
+        : t("importRecording.whisperWavConvert", { local: engineLabel(e) })
     }
     return undefined
   }
@@ -197,7 +225,8 @@ export function ImportRecordingDialog({ open, onOpenChange, onImported, onOpenMe
   const activeEngine: SttEngine = usable.includes(engine) ? engine : (usable[0] ?? (shownEngines.includes(engine) ? engine : shownEngines[0]))
   const activeReason = disabledReason(activeEngine)
   const engineBlocked = activeReason !== undefined
-  const missingKey = shownEngines.some(noKey) && (engineBlocked || !shownEngines.some((e) => isCloudEngine(e) && !noKey(e)))
+  const missingModel = activeEngine === "tinyasr" && sttStatus?.tinyasr.supported === true && engineBlocked
+  const missingKey = setupEngines.some(noKey) && (engineBlocked || !setupEngines.some((e) => isCloudEngine(e) && !noKey(e)))
   const cloudActive = isCloudEngine(activeEngine) ? activeEngine : null
   // Why the other choices are greyed out (the Select can't say it).
   const otherReasons = shownEngines
@@ -323,7 +352,7 @@ export function ImportRecordingDialog({ open, onOpenChange, onImported, onOpenMe
           <div role="group" aria-labelledby="import-translation-label" className="grid gap-1.5">
             <div className="flex items-center justify-between">
               <span id="import-translation-label" className="text-sm font-medium">
-                {t("startMeeting.translation")}
+                {t("startMeeting.languages")}
               </span>
               <Toggle
                 size="sm"
@@ -340,13 +369,13 @@ export function ImportRecordingDialog({ open, onOpenChange, onImported, onOpenMe
               <Select value={lang || (twoWay ? undefined : UNSET_LANG)} onValueChange={(v) => setLang(v === UNSET_LANG ? "" : v)}>
                 <SelectTrigger
                   id="import-lang"
-                  className="w-40"
+                  className="min-w-0 flex-1"
                   aria-label={twoWay ? t("startMeeting.firstLanguage") : t("startMeeting.spokenLanguage")}
                 >
                   <SelectValue placeholder={t("startMeeting.firstLanguage")} />
                 </SelectTrigger>
                 <SelectContent>
-                  {!twoWay && <SelectItem value={UNSET_LANG}>{t("startMeeting.detectAuto")}</SelectItem>}
+                  {!twoWay && <SelectItem value={UNSET_LANG}>{t("startMeeting.autoDetect")}</SelectItem>}
                   {sortedLanguageCodes().map((code) => (
                     <SelectItem key={code} value={code}>
                       {languageLabel(code)}
@@ -360,7 +389,7 @@ export function ImportRecordingDialog({ open, onOpenChange, onImported, onOpenMe
               <Select value={translateTo || (twoWay ? undefined : UNSET_LANG)} onValueChange={(v) => setTranslateTo(v === UNSET_LANG ? "" : v)}>
                 <SelectTrigger
                   id="import-translate-to"
-                  className="w-40"
+                  className="min-w-0 flex-1"
                   aria-label={twoWay ? t("startMeeting.secondLanguage") : t("startMeeting.translateInto")}
                 >
                   <SelectValue placeholder={t("startMeeting.secondLanguage")} />
@@ -384,7 +413,13 @@ export function ImportRecordingDialog({ open, onOpenChange, onImported, onOpenMe
             {shownEngines.length > 1 ? (
               <>
                 <Label htmlFor="import-engine">{t("startMeeting.transcribeWith")}</Label>
-                <Select value={activeEngine} onValueChange={(v) => setEngine(v as SttEngine)}>
+                {/* key: Radix's hidden native select reports its first option
+                    as picked when the value and the options change together. */}
+                <Select
+                  key={shownEngines.join()}
+                  value={activeEngine}
+                  onValueChange={(v) => setEngine(v as SttEngine)}
+                >
                   <SelectTrigger id="import-engine" className="w-full" aria-describedby="import-engine-reason">
                     <SelectValue />
                   </SelectTrigger>
@@ -405,7 +440,7 @@ export function ImportRecordingDialog({ open, onOpenChange, onImported, onOpenMe
             <p id="import-engine-reason" className="text-xs text-muted-foreground">
               {activeReason ?? (otherReasons.length > 0 ? otherReasons.join(" ") : engineHint(activeEngine))}
             </p>
-            {missingKey && onOpenSettings && !submitting && (
+            {(missingKey || missingModel) && onOpenSettings && !submitting && (
               <div>
                 <Button type="button" size="sm" variant="outline" onClick={onOpenSettings}>
                   {t("importRecording.openTranscriptionSettings")}

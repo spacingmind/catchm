@@ -12,7 +12,8 @@ import {
   SettingRow,
   SettingsSection,
 } from "@/components/settings/pieces"
-import { OptionBadges } from "@/components/settings/SetupBuilder"
+import { OptionBadges, OptionGroups } from "@/components/settings/SetupBuilder"
+import { TinyASRModels } from "@/components/settings/TinyASRModels"
 import { useConfigSave } from "@/components/settings/useConfigSave"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -208,8 +209,11 @@ export function SettingsTranscription() {
           <fieldset className="border-b border-border pb-4">
             <legend className="text-sm font-medium">{t("settings.transcription.engineLabel")}</legend>
             <p className="mt-0.5 text-sm text-muted-foreground">{t("settings.transcription.engineDescPrefix")}</p>
-            <div className="mt-2 grid gap-3 sm:grid-cols-2">
-              {options.map((o) => (
+            <OptionGroups
+              selected={engine}
+              options={options}
+              className="mt-3"
+              render={(o) => (
                 <ChoiceCard
                   key={o.id}
                   name="stt-engine"
@@ -222,8 +226,8 @@ export function SettingsTranscription() {
                     o.badges.length > 0 || keyAdded(config, o) ? <OptionBadges config={config} option={o} /> : undefined
                   }
                 />
-              ))}
-            </div>
+              )}
+            />
           </fieldset>
         ) : (
           <SettingRow
@@ -250,6 +254,7 @@ export function SettingsTranscription() {
           />
         )}
         {showWhisper && engine === "whisper" && whisperRow}
+        {engine === "tinyasr" && <TinyASRModels config={config} />}
         {isCloudEngine(engine) && keyRow(engine)}
         {otherKeyEngines.length > 0 && (
           <Disclosure label={t("settings.transcription.otherKeysLabel")} className="py-2">

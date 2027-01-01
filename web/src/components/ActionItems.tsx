@@ -168,9 +168,10 @@ export function ActionItems({ onOpenMeeting }: ActionItemsProps) {
     const closed = visible.filter((it) => done(it.status))
     const map = new Map<string, ActionItemRef[]>()
     for (const it of open) {
-      const list = map.get(it.meeting_title) ?? []
+      // By id: a weekly meeting has the same title every week.
+      const list = map.get(it.meeting_id) ?? []
       list.push(it)
-      map.set(it.meeting_title, list)
+      map.set(it.meeting_id, list)
     }
     const byDue = [...open].sort((a, b) => {
       const ta = dueTime(a)
@@ -178,7 +179,7 @@ export function ActionItems({ onOpenMeeting }: ActionItemsProps) {
       // Infinity - Infinity is NaN; keep undated items in their order.
       return ta === tb ? 0 : ta - tb
     })
-    return { byMeeting: [...map.entries()], byDue, closed, openCount: open.length, visibleCount: visible.length }
+    return { byMeeting: [...map.values()], byDue, closed, openCount: open.length, visibleCount: visible.length }
   }, [items, filter])
 
   const pageError = (
@@ -227,7 +228,18 @@ export function ActionItems({ onOpenMeeting }: ActionItemsProps) {
     )
   }
 
-  const renderItem = (item: ActionItemRef) => {
+  const meetingLink = (item: ActionItemRef) => (
+    <button
+      type="button"
+      onClick={() => openMeeting(item)}
+      className="min-w-0 cursor-pointer rounded-sm text-left font-medium break-words text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+    >
+      {item.meeting_title}
+    </button>
+  )
+
+  /** inGroup: the meeting's heading already names it and its project. */
+  const renderItem = (item: ActionItemRef, inGroup = false) => {
     const key = itemKey(item)
     const id = `item-${item.meeting_id}-${item.index}`
     const overdue = isOverdue(item)
@@ -241,14 +253,8 @@ export function ActionItems({ onOpenMeeting }: ActionItemsProps) {
             <span className={cn("min-w-0 flex-1 break-words", done(item.status) && "line-through")}>{item.text}</span>
           </label>
           <div className="flex flex-wrap items-center gap-2 pl-7 text-xs text-muted-foreground">
-            <button
-              type="button"
-              onClick={() => openMeeting(item)}
-              className="min-w-0 cursor-pointer rounded-sm text-left font-medium break-words text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-            >
-              {item.meeting_title}
-            </button>
-            {item.meeting_project && <ProjectBadge name={projectName(item.meeting_project)} />}
+            {!inGroup && meetingLink(item)}
+            {!inGroup && item.meeting_project && <ProjectBadge name={projectName(item.meeting_project)} />}
             {item.owner && <Badge variant="outline">{item.owner}</Badge>}
             {item.due && (
               <span className={overdue ? "text-destructive" : undefined}>
@@ -370,14 +376,19 @@ export function ActionItems({ onOpenMeeting }: ActionItemsProps) {
               </Button>
             </div>
           ) : view === "grouped" ? (
-            byMeeting.map(([title, list]) => (
-              <section key={title} className="grid gap-2">
-                <h2 className="text-sm font-medium break-words text-muted-foreground">{title}</h2>
-                {list.map(renderItem)}
-              </section>
-            ))
+            <div className="grid gap-6">
+              {byMeeting.map((list) => (
+                <section key={list[0].meeting_id} className="grid gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="min-w-0 text-sm">{meetingLink(list[0])}</h2>
+                    {list[0].meeting_project && <ProjectBadge name={projectName(list[0].meeting_project)} />}
+                  </div>
+                  {list.map((it) => renderItem(it, true))}
+                </section>
+              ))}
+            </div>
           ) : (
-            <div className="grid gap-2">{byDue.map(renderItem)}</div>
+            <div className="grid gap-2">{byDue.map((it) => renderItem(it))}</div>
           )}
 
           {closed.length > 0 && openCount === 0 && (
@@ -386,7 +397,7 @@ export function ActionItems({ onOpenMeeting }: ActionItemsProps) {
           {closed.length > 0 && (
             <section className="grid gap-2">
               <h2 className="pt-2 text-sm font-medium text-muted-foreground">{t("actionItems.done")}</h2>
-              {closed.map(renderItem)}
+              {closed.map((it) => renderItem(it))}
             </section>
           )}
         </div>

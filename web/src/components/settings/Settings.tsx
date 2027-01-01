@@ -85,12 +85,12 @@ export function Settings() {
   const { Page } = active
 
   return (
-    <div className="mx-auto flex max-w-4xl gap-8 px-6 py-8">
-      <nav aria-label={t("settings.nav.sections")} className="w-52 shrink-0">
+    <div className="mx-auto flex max-w-4xl flex-col gap-6 px-6 py-8 md:flex-row md:gap-8">
+      <nav aria-label={t("settings.nav.sections")} className="shrink-0 md:w-52">
         <h1 className="mb-4 flex items-center gap-2 text-2xl font-semibold">
           <Settings2 aria-hidden="true" className="size-6" /> {t("settings.nav.title")}
         </h1>
-        <ul className="grid gap-1">
+        <ul className="flex flex-wrap gap-1 md:grid">
           {SECTIONS.map(({ id, labelKey, icon: Icon }) => (
             <li key={id}>
               <Button
@@ -98,7 +98,7 @@ export function Settings() {
                 onClick={() => navigate({ name: "settings", section: id })}
                 aria-current={active.id === id ? "page" : undefined}
                 className={cn(
-                  "h-9 w-full justify-start gap-2.5 px-2.5",
+                  "h-9 justify-start md:w-full gap-2.5 px-2.5",
                   active.id === id ? "bg-muted text-foreground" : "font-normal text-muted-foreground",
                 )}
               >

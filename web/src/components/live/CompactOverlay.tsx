@@ -46,6 +46,7 @@ function engineNote(engine: EngineLevelsStatus | undefined): { text: string; err
   if (!engine || engine.state === "streaming") return null
   if (engine.state === "connecting") return { text: i18next.t("compactOverlay.connecting"), error: false }
   if (engine.state === "reconnecting") return { text: i18next.t("compactOverlay.reconnecting"), error: false }
+  if (engine.state === "behind") return { text: i18next.t("compactOverlay.behind"), error: false }
   if (engine.state === "error")
     return {
       text: engine.error ? i18next.t("compactOverlay.stoppedWithError", { error: engine.error }) : i18next.t("compactOverlay.stopped"),

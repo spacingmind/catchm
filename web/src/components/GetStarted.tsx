@@ -10,7 +10,7 @@ import { useAppConfig } from "@/hooks/useAppConfig"
 import { useAnnounceChange, useStatusCheck } from "@/hooks/useStatusCheck"
 import { getSttStatus, getSummaryStatus, getTranslateStatus } from "@/lib/api"
 import { navigate } from "@/lib/route"
-import { engineTranslates, needsTranslatorText, translateNeed } from "@/lib/setup"
+import { engineTranslates, needsTranslatorText, sttNeed, summaryNeed, translateNeed } from "@/lib/setup"
 
 /**
  * "Hide" on the card. The value is whether the required item
@@ -87,8 +87,8 @@ export function GetStarted({ onHide }: { onHide?: () => void }) {
   const translate = useStatusCheck(getTranslateStatus, { enabled: config != null && !builtInTranslation })
   const [hidden, setHidden] = useState<HiddenMark | null>(readHidden)
 
-  const sttEngine = stt.data ? stt.data[stt.data.default_engine] : undefined
-  const sttReady = stt.data ? (sttEngine?.ready ?? false) : null
+  const sttReason = stt.data ? sttNeed(stt.data, stt.data.default_engine) : null
+  const sttReady = stt.data ? sttReason === null : null
   const summaryReady = summary.data ? summary.data.ready : null
   // A status for a provider a save just replaced doesn't count.
   const translateStatus =
@@ -113,7 +113,7 @@ export function GetStarted({ onHide }: { onHide?: () => void }) {
       need: "required",
       description: t("getStarted.transcriptionDesc"),
       state: itemState(sttReady, stt.error),
-      reason: sttReady === false ? sttEngine?.reason : undefined,
+      reason: sttReason ?? undefined,
       section: "transcription",
     },
     {
@@ -122,7 +122,7 @@ export function GetStarted({ onHide }: { onHide?: () => void }) {
       need: "recommended",
       description: t("getStarted.summariesDesc"),
       state: itemState(summaryReady, summary.error),
-      reason: summaryReady === false ? summary.data?.reason : undefined,
+      reason: summary.data && !summary.data.ready ? summaryNeed(summary.data) : undefined,
       section: "summaries",
     },
     {
@@ -166,9 +166,9 @@ export function GetStarted({ onHide }: { onHide?: () => void }) {
         <Card className="mb-6">
           <CardHeader>
             <CardTitle className="text-lg font-semibold">
-              <h2>{t("getStarted.title")}</h2>
+              <h2>{t(sttReady ? "getStarted.readyTitle" : "getStarted.title")}</h2>
             </CardTitle>
-            <CardDescription className="text-pretty">{t("getStarted.subtitle")}</CardDescription>
+            <CardDescription className="text-pretty">{t(sttReady ? "getStarted.readyHint" : "getStarted.subtitle")}</CardDescription>
             <CardAction>
               <Button size="sm" variant="ghost" onClick={hide}>
                 {t("getStarted.hide")}
@@ -195,7 +195,7 @@ function SetupRow({ item }: { item: SetupItem }) {
   const descriptionId = `get-started-${id}-desc`
   return (
     <li className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-border py-3 last:border-b-0 last:pb-0">
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-[1_1_16rem]">
         <h3 className="text-sm font-medium">{title}</h3>
         <p id={descriptionId} className="mt-0.5 text-sm text-muted-foreground">
           {needLabel(t, need)}. {description}
@@ -218,7 +218,7 @@ function SetupRow({ item }: { item: SetupItem }) {
         {(state === "not-ready" || state === "unknown") && (
           <Button
             size="sm"
-            variant={need === "optional" ? "outline" : "default"}
+            variant={need === "required" ? "default" : "outline"}
             onClick={() => navigate({ name: "settings", section })}
             aria-describedby={descriptionId}
           >

@@ -27,7 +27,7 @@ export function Disclosure({
   return (
     <Collapsible open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange} className={className}>
       <CollapsibleTrigger asChild>
-        <Button variant="ghost" size="sm" className="-ml-2.5">
+        <Button variant="ghost" size="sm" className="-ml-2.5 h-auto min-h-7 max-w-full whitespace-normal py-1 text-left">
           <ChevronRight
             aria-hidden="true"
             className="motion-safe:transition-transform group-data-[state=open]/button:rotate-90"

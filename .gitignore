@@ -11,3 +11,6 @@ eval-local/
 # Agent skills are third-party (see skills-lock.json); install them locally, never commit them.
 .agents/
 .claude/skills/
+
+# Built by `task tinyasr:lib`.
+internal/tinyasr/lib/

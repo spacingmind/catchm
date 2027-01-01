@@ -61,7 +61,7 @@ import {
   type TranscriptSource,
   type Utterance,
 } from "@/lib/api"
-import { formatDateRange, formatDateTime, formatDay } from "@/lib/format"
+import { formatDateRange, formatDateTime, formatDay, formatOffset } from "@/lib/format"
 import { noAutofill } from "@/lib/inputProps"
 import { autoMeKey, isMe, SPEAKER_ME, speakerKey, speakerLabel, type SpeakerNaming } from "@/lib/speakers"
 import { copyText } from "@/lib/clipboard"
@@ -77,6 +77,7 @@ import {
   isOptionVisible,
   isSelfHostVisible,
   refineCloudEngine,
+  summaryNeed,
 } from "@/lib/setup"
 
 interface MeetingDetailProps {
@@ -725,9 +726,9 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
   // Summaries are manual: ending a meeting doesn't create one, so an
   // ended, unsummarized meeting leads with the call to action.
   const showSummaryCta = !refined && Boolean(meeting.ended_at)
-  const findHint = meeting.ended_at
-    ? t("meetingDetail.findHintEnded")
-    : t("meetingDetail.findHintLive")
+  const hasDecisions = (meeting.decisions?.length ?? 0) > 0
+  const hasActions = (meeting.action_items?.length ?? 0) > 0
+  const hasParticipants = (meeting.participants?.length ?? 0) > 0
   const summaryButton = (
     <Button onClick={handleRefine} disabled={refining} variant={refined ? "outline" : "default"}>
       {refining ? (
@@ -909,7 +910,7 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
                     </h2>
                   </CardTitle>
                   <CardDescription className="text-pretty">
-                    {summaryStatus.reason && `${sentence(summaryStatus.reason)} `}
+                    {summaryNeed(summaryStatus)}{" "}
                     {t("meetingDetail.setupDesc")}
                   </CardDescription>
                 </CardHeader>
@@ -920,7 +921,7 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
                         <div>
                           <h3 className="flex items-center gap-2 text-sm font-medium">
                             <HardDrive aria-hidden="true" className="size-4" />
-                            {t("labels.engine.whisper")}
+                            {t("labels.onThisComputer")}
                           </h3>
                           <p id="summary-setup-local-desc" className="mt-1 text-sm text-muted-foreground">
                             {localGb != null
@@ -977,7 +978,7 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
                             onClick={() => navigate({ name: "settings", section: "cloud" })}
                             aria-describedby="summary-setup-cloud-desc"
                           >
-                            Open Cloud sync
+                            {t("settings.summaries.openCloudSync")}
                           </Button>
                         ) : (
                           <Button
@@ -1021,80 +1022,88 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
                 </CardContent>
               </Card>
             ))}
-          <Section title={t("meetingDetail.sectionDecisions")} icon={<GitBranch aria-hidden="true" className="size-4" />}>
-            {meeting.decisions && meeting.decisions.length > 0 ? (
-              <ul className="grid gap-2 text-base">
-                {meeting.decisions.map((d, i) => (
-                  <li key={i} className="break-words">
-                    {d.text} {sourceLink(decisionEvidence(i, d.text))}
-                    {d.scope && <span className="block text-sm text-muted-foreground">{d.scope}</span>}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                {refined ? t("meetingDetail.noDecisionsFound") : `${t("meetingDetail.noDecisionsYet")} ${findHint}`}
-              </p>
-            )}
-          </Section>
+          {/* Before there's a summary, the card above says what it brings:
+              no row of empty sections under it. */}
+          {(!showSummaryCta || meeting.summary) && (
+            <Section title={t("meetingDetail.sectionSummary")}>
+              {meeting.summary ? (
+                <p className="text-base break-words whitespace-pre-line">{meeting.summary}</p>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  {refined ? t("meetingDetail.noSummaryFound") : t("meetingDetail.noSummaryEnd")}
+                </p>
+              )}
+            </Section>
+          )}
 
-          <Section title={t("sidebar.actionItems")} icon={<CheckSquare aria-hidden="true" className="size-4" />}>
-            {meeting.action_items && meeting.action_items.length > 0 ? (
-              <ul className="grid gap-3">
-                {meeting.action_items.map((a, i) => (
-                  // The checkbox's hit area (after:-inset-x-3) spans the
-                  // gap-3, so box and label form one target.
-                  <li key={i} className="flex items-start gap-3">
-                    <Checkbox
-                      id={`detail-item-${i}`}
-                      checked={done(a.status)}
-                      onCheckedChange={() => toggleActionItem(i)}
-                      className="mt-1"
-                    />
-                    <div className="grid min-w-0 flex-1 gap-1">
-                      <label
-                        htmlFor={`detail-item-${i}`}
-                        className={`cursor-pointer break-words ${done(a.status) ? "line-through" : ""}`}
-                      >
-                        {a.text}
-                      </label>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                        {a.owner && <Badge variant="outline">{a.owner}</Badge>}
-                        {a.due && <span>{t("meetingDetail.due", { date: formatDay(a.due) })}</span>}
-                        {sourceLink(actionEvidence(i, a.text))}
+          {(!showSummaryCta || hasDecisions) && (
+            <Section title={t("meetingDetail.sectionDecisions")} icon={<GitBranch aria-hidden="true" className="size-4" />}>
+              {hasDecisions ? (
+                <ul className="grid gap-2 text-base">
+                  {meeting.decisions?.map((d, i) => (
+                    <li key={i} className="break-words">
+                      {d.text} {sourceLink(decisionEvidence(i, d.text))}
+                      {d.scope && <span className="block text-sm text-muted-foreground">{d.scope}</span>}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  {refined ? t("meetingDetail.noDecisionsFound") : `${t("meetingDetail.noDecisionsYet")} ${t("meetingDetail.findHintLive")}`}
+                </p>
+              )}
+            </Section>
+          )}
+
+          {(!showSummaryCta || hasActions) && (
+            <Section title={t("sidebar.actionItems")} icon={<CheckSquare aria-hidden="true" className="size-4" />}>
+              {hasActions ? (
+                <ul className="grid gap-3">
+                  {meeting.action_items?.map((a, i) => (
+                    // The checkbox's hit area (after:-inset-x-3) spans the
+                    // gap-3, so box and label form one target.
+                    <li key={i} className="flex items-start gap-3">
+                      <Checkbox
+                        id={`detail-item-${i}`}
+                        checked={done(a.status)}
+                        onCheckedChange={() => toggleActionItem(i)}
+                        className="mt-1"
+                      />
+                      <div className="grid min-w-0 flex-1 gap-1">
+                        <label
+                          htmlFor={`detail-item-${i}`}
+                          className={`cursor-pointer break-words ${done(a.status) ? "line-through" : ""}`}
+                        >
+                          {a.text}
+                        </label>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                          {a.owner && <Badge variant="outline">{a.owner}</Badge>}
+                          {a.due && <span>{t("meetingDetail.due", { date: formatDay(a.due) })}</span>}
+                          {sourceLink(actionEvidence(i, a.text))}
+                        </div>
                       </div>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                {refined
-                  ? t("meetingDetail.noActionsFound")
-                  : `${t("meetingDetail.noActionsYet")} ${findHint}`}
-              </p>
-            )}
-          </Section>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  {refined
+                    ? t("meetingDetail.noActionsFound")
+                    : `${t("meetingDetail.noActionsYet")} ${t("meetingDetail.findHintLive")}`}
+                </p>
+              )}
+            </Section>
+          )}
 
-          <Section title={t("meetingDetail.sectionSummary")}>
-            {meeting.summary ? (
-              <p className="break-words text-base">{meeting.summary}</p>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                {refined ? t("meetingDetail.noSummaryFound") : showSummaryCta
-                  ? t("meetingDetail.noSummaryCta")
-                  : t("meetingDetail.noSummaryEnd")}
-              </p>
-            )}
-          </Section>
-
-          <Section title={t("meetingDetail.sectionParticipants")}>
-            {meeting.participants && meeting.participants.length > 0 ? (
-              <p className="break-words text-base">{meeting.participants.join(", ")}</p>
-            ) : (
-              <p className="text-sm text-muted-foreground">{t("meetingDetail.noParticipants")}</p>
-            )}
-          </Section>
+          {(!showSummaryCta || hasParticipants) && (
+            <Section title={t("meetingDetail.sectionParticipants")}>
+              {hasParticipants ? (
+                <p className="break-words text-base">{meeting.participants?.join(", ")}</p>
+              ) : (
+                <p className="text-sm text-muted-foreground">{t("meetingDetail.noParticipants")}</p>
+              )}
+            </Section>
+          )}
 
           <Section title={t("meetingDetail.sectionGuests")}>
             <GuestsSection
@@ -1185,23 +1194,26 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
                 // speaker turns — long transcripts, no virtualization dep.
                 <div key={gi} className="[contain-intrinsic-size:auto_6rem] [content-visibility:auto]">
                   {g.key && (
-                    <SpeakerNamePopover
-                      label={speakerLabel(g.key, naming, t)}
-                      named={Boolean(meeting.speakers?.[g.key])}
-                      current={meeting.speakers?.[g.key] ?? ""}
-                      suggestions={nameSuggestions}
-                      me={
-                        g.key === SPEAKER_ME ? "mic" : g.key === meeting.me ? "yes" : isMe(g.key, naming) ? "auto" : "no"
-                      }
-                      onSave={async (name) => {
-                        // A typed name means this isn't the user after all.
-                        const me = g.key === meeting.me ? { me: "" } : {}
-                        setMeeting(await updateMeeting(meeting.id, { speakers: { [g.key]: name }, ...me }))
-                      }}
-                      onSetMe={async (yes) => {
-                        setMeeting(await updateMeeting(meeting.id, { me: yes ? g.key : "" }))
-                      }}
-                    />
+                    // Lined up with the text, past the times.
+                    <div className="pl-14">
+                      <SpeakerNamePopover
+                        label={speakerLabel(g.key, naming, t)}
+                        named={Boolean(meeting.speakers?.[g.key])}
+                        current={meeting.speakers?.[g.key] ?? ""}
+                        suggestions={nameSuggestions}
+                        me={
+                          g.key === SPEAKER_ME ? "mic" : g.key === meeting.me ? "yes" : isMe(g.key, naming) ? "auto" : "no"
+                        }
+                        onSave={async (name) => {
+                          // A typed name means this isn't the user after all.
+                          const me = g.key === meeting.me ? { me: "" } : {}
+                          setMeeting(await updateMeeting(meeting.id, { speakers: { [g.key]: name }, ...me }))
+                        }}
+                        onSetMe={async (yes) => {
+                          setMeeting(await updateMeeting(meeting.id, { me: yes ? g.key : "" }))
+                        }}
+                      />
+                    </div>
                   )}
                   <div className="grid gap-2">
                     {g.items.map((u) => (
@@ -1210,14 +1222,17 @@ export function MeetingDetail({ meetingId, initialMeeting, onBack, onDeleted = o
                         key={u.seq}
                         id={`utt-${u.seq}`}
                         tabIndex={-1}
-                        className="-mx-2 rounded-md px-2 py-0.5 motion-safe:transition-colors motion-safe:duration-500 data-[highlight=true]:bg-primary/10 data-[highlight=true]:ring-2 data-[highlight=true]:ring-ring/60"
+                        className="-mx-2 flex gap-2 rounded-md px-2 py-0.5 motion-safe:transition-colors motion-safe:duration-500 data-[highlight=true]:bg-primary/10 data-[highlight=true]:ring-2 data-[highlight=true]:ring-ring/60"
                       >
-                        <p className="break-words text-base">{u.text}</p>
-                        {u.translated && (
-                          <p className="break-words text-base text-muted-foreground">
-                            {u.translated}
-                          </p>
-                        )}
+                        <time className="w-12 shrink-0 pt-1 text-xs text-muted-foreground tabular-nums">
+                          {formatOffset(meeting.started_at, u.at)}
+                        </time>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-base break-words">{u.text}</p>
+                          {u.translated && (
+                            <p className="text-base break-words text-muted-foreground">{u.translated}</p>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>

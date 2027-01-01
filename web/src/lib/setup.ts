@@ -12,11 +12,14 @@ import type {
   CloudSttEngine,
   Setup,
   SttEngine,
+  SttStatus,
   SummaryProvider,
+  SummaryStatus,
   TranslateProvider,
   TranslateStatus,
   UpdateConfigRequest,
 } from "@/lib/api"
+import { languageLabel } from "@/lib/languages"
 
 export type Side = "cloud" | "selfhost"
 
@@ -102,6 +105,15 @@ export const OPTIONS: readonly SetupOption[] = [
     side: "selfhost",
     labelKey: "setup.options.whisper",
     descKey: "setup.options.whisperDesc",
+    badges: ["free"],
+    section: "transcription",
+  },
+  {
+    id: "tinyasr",
+    module: "transcription",
+    side: "selfhost",
+    labelKey: "setup.options.tinyasr",
+    descKey: "setup.options.tinyasrDesc",
     badges: ["free"],
     section: "transcription",
   },
@@ -222,10 +234,42 @@ export function isCloudEngine(engine: string | undefined): engine is CloudSttEng
   return engine != null && Object.hasOwn(CLOUD_ENGINES, engine)
 }
 
-/** A config/meeting engine value as an SttEngine: anything that isn't a
- *  known cloud engine runs on Whisper (the server's default). */
+/** A config/meeting engine value as an SttEngine: anything unknown runs
+ *  on Whisper (the server's default). */
 export function toEngine(engine: string): SttEngine {
-  return isCloudEngine(engine) ? engine : "whisper"
+  return isCloudEngine(engine) || engine === "tinyasr" ? engine : "whisper"
+}
+
+/** Whether a picker lists the engine. TinyASR is a choice once it has a
+ *  model (as a cloud engine is once it has its key), or when it's the
+ *  configured one. */
+export function engineOffered(engine: SttEngine, configured: SttEngine, status: SttStatus | null): boolean {
+  return engine !== "tinyasr" || engine === configured || (status?.tinyasr.languages.length ?? 0) > 0
+}
+
+/** What a meeting asks of its engine, for sttNeed. */
+export interface SttDemand {
+  lang?: string
+  twoWay?: boolean
+}
+
+/** Why the engine can't transcribe (a meeting like this) right now, in
+ *  plain words (the server's reasons are English-only), or null. */
+export function sttNeed(status: SttStatus, engine: SttEngine, demand: SttDemand = {}): string | null {
+  if (engine === "tinyasr") {
+    const { supported, languages } = status.tinyasr
+    if (!supported) return i18next.t("setup.status.tinyasrUnsupported")
+    if (demand.twoWay) return i18next.t("setup.status.tinyasrTwoWay")
+    if (languages.length === 0) return i18next.t("setup.status.tinyasrNoModel")
+    if (demand.lang && !languages.includes(demand.lang)) {
+      return i18next.t("setup.status.tinyasrLanguage", { language: languageLabel(demand.lang) })
+    }
+    return null
+  }
+  if (status[engine].ready) return null
+  return isCloudEngine(engine)
+    ? i18next.t("setup.status.addEngineKey", { provider: engineOptionName(engine) })
+    : i18next.t("setup.status.whisperDown")
 }
 
 /** Whether the cloud engine's API key is stored. */
@@ -238,8 +282,9 @@ export function engineKeyPatch(engine: CloudSttEngine, key: string): UpdateConfi
   return { [`${engine}_api_key` as const]: key }
 }
 
-/** Whether the engine can be picked without more setup: Whisper always
- *  (its server is checked separately), a cloud engine once its key is set. */
+/** Whether the engine can be picked without a key: the ones on this
+ *  computer always (their readiness is checked separately), a cloud
+ *  engine once its key is set. */
 export function engineHasKey(config: AppConfig, engine: SttEngine): boolean {
   return !isCloudEngine(engine) || engineKeySet(config, engine)
 }
@@ -450,5 +495,25 @@ export function translateNeed(st: TranslateStatus): string {
       return i18next.t("setup.status.setUpLlm")
     default:
       return i18next.t("setup.status.notReadyFallback")
+  }
+}
+
+/** What summaries still need, in plain words (the server's reason is
+ *  English-only). */
+export function summaryNeed(st: SummaryStatus): string {
+  switch (st.provider) {
+    case "ollama":
+      return st.ollama?.reachable
+        ? i18next.t("setup.status.summaryModelMissing", { model: st.ollama.model })
+        : i18next.t("setup.status.ollamaDown")
+    case "catchm-cloud":
+      if (!st.cloud?.logged_in) return i18next.t("setup.status.cloudLogin")
+      if (!st.cloud.consent) return i18next.t("setup.status.cloudConsent")
+      if (st.cloud.remaining_today === 0) return i18next.t("setup.status.cloudUsedUp")
+      return st.reason ?? i18next.t("setup.status.notReadyFallback")
+    case "openai":
+      return i18next.t("setup.status.setUpLlm")
+    default:
+      return st.reason ?? i18next.t("setup.status.notReadyFallback")
   }
 }
