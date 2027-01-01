@@ -8,9 +8,9 @@ name: site
 #   deploying from it would hold copy changes back until the next release.
 # - pull request: upload a preview version at pr-<n>-catchm-web.<sub>.workers.dev
 #   (noindex, see site/worker/index.ts) and comment the URL on the PR.
-# - workflow_dispatch / repository_dispatch: redeploy so the download
-#   section picks up a newly published release (the page reads the update
-#   API at build time).
+# - workflow_dispatch: redeploy so the download section picks up a newly
+#   published release (the page reads the update API at build time).
+#   tag-release.yml starts this after every release.
 
 on:
   push:
@@ -23,8 +23,10 @@ on:
       - "site/**"
       - ".github/workflows/site.yml"
   workflow_dispatch:
-  repository_dispatch:
-    types: [catchm-release]
+    inputs:
+      version:
+        description: "Release the download links must point to (x.y.z); set by tag-release.yml"
+        type: string
 
 concurrency:
   group: site-${{ github.ref }}
@@ -58,6 +60,18 @@ jobs:
 
       - name: Build
         run: bun run build
+
+      # The build falls back to an old release when the update API doesn't
+      # answer, so make sure it got the one that was just published.
+      - name: Check the download links
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          grep -qF "/update/download/v${VERSION}/" out/index.html || {
+            echo "::error::the page doesn't link to v${VERSION}: $(grep -oE '/update/download/v[0-9.]+/' out/index.html | sort -u | tr '\n' ' ')"
+            exit 1
+          }
 
       - name: Cloudflare credentials missing
         if: env.CLOUDFLARE_API_TOKEN == ''
