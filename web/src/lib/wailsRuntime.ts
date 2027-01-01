@@ -66,7 +66,6 @@ declare global {
           SetAutostart?(enabled: boolean): Promise<void>
           GetNotificationsEnabled?(): Promise<boolean>
           SetNotificationsEnabled?(enabled: boolean): Promise<void>
-          NotifyCloudSyncConflict?(count: number): void
           ReadyForEvents?(): void
           GetAppVersion?(): Promise<string>
           CheckForUpdate?(): Promise<UpdateStatus>
@@ -251,14 +250,6 @@ export function getNotificationsEnabled(): Promise<boolean> {
 
 export function setNotificationsEnabled(enabled: boolean): Promise<void> {
   return window.go!.main!.DesktopBridge!.SetNotificationsEnabled!(enabled)
-}
-
-/** Fires a toast for the cloud-sync-conflict case — called right after
- *  a manual sync's response shows conflicted meetings (there's no
- *  background sync loop in this app to poll for this the way tray.go
- *  polls capture state). A no-op outside the Wails window. */
-export function notifyCloudSyncConflict(count: number): void {
-  window.go?.main?.DesktopBridge?.NotifyCloudSyncConflict?.(count)
 }
 
 /**

@@ -124,17 +124,13 @@ func (l LLMConfig) Ready() bool {
 	return base != "" && fast != "" && l.APIKey != ""
 }
 
-// CloudConfig holds the non-secret cloud-sync account parameters.
-// None of these unlock anything without the password-derived keys —
-// they identify the account and reproduce its KDF inputs. Secrets
-// (session token, master key, recovery code) are never written here.
+// CloudConfig is how this installation syncs with another computer. The
+// key is still "cloud" from when sync needed an account.
 type CloudConfig struct {
-	Email      string `yaml:"email"`
-	AuthSalt   string `yaml:"auth_salt"`
-	KDFParams  string `yaml:"kdf_params"`
+	// APIBaseURL is the server that relays a sync between two computers.
 	APIBaseURL string `yaml:"api_base_url"`
-	// DeviceID identifies this installation to CatchM Cloud (new-device
-	// alerts, the signed-in devices list). Random, made once, not secret.
+	// DeviceID is this installation's random id, made on first use. Not
+	// secret.
 	DeviceID string `yaml:"device_id"`
 }
 
@@ -256,14 +252,11 @@ const (
 
 	defaultSummaryProvider = "ollama"
 	defaultSummaryModel    = "qwen3.5:9b"
-
-	// defaultCloudURL is the deployed catchm-api Worker. Local dev
-	// against `wrangler dev` still works: log out and POST a
-	// cloud-server-setting change (internal/server/cloud.go's
-	// handleCloudServer) to http://127.0.0.1:8787 or another loopback
-	// address — validateCloudServerURL allows plain http for loopback.
-	defaultCloudURL = "https://catchm-api.spacingmind.com"
 )
+
+// DefaultRelayURL is the deployed catchm-api Worker. For local work, set
+// cloud.api_base_url in config.yaml to `wrangler dev`'s address.
+const DefaultRelayURL = "https://catchm-api.spacingmind.com"
 
 func defaults() *Config {
 	return &Config{
@@ -277,7 +270,7 @@ func defaults() *Config {
 			LiveModel:  defaultLiveModel,
 			BatchModel: defaultBatchModel,
 		},
-		Cloud: CloudConfig{APIBaseURL: defaultCloudURL},
+		Cloud: CloudConfig{APIBaseURL: DefaultRelayURL},
 		Summary: SummaryConfig{
 			Provider:    defaultSummaryProvider,
 			OllamaModel: defaultSummaryModel,

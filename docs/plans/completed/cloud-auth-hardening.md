@@ -1,6 +1,7 @@
 # Plan: CatchM Cloud auth hardening
 
-- Status: in progress
+- Status: superseded by `docs/plans/active/pair-sync.md` (accounts were removed from the
+  app). Kept for the server, which still serves installed versions.
 - Created: 2026-11-27
 - Repos:
   - `catchm-api` (`../catchm-cloud`, the Cloudflare Worker + D1) holds the

@@ -95,4 +95,4 @@ card titles, buttons, badges; everything else normal.
 | Inline status | `StatusMessage` (always mounted; `text-sm` by default, `text-xs` only in dense rows like item cards and download progress); errors end with a next step; `SaveStatus` in settings |
 | Badges | status (see colours), owner `outline`, tag `secondary`, project `ProjectBadge`; `Live` is the default badge |
 | Links | see Control sizes: external `ExternalLink`, in-app muted with hover underline, `SourceLink` for evidence |
-| Copy | sentence case everywhere ("Mind map", "Open settings"); product and page names keep their case (CatchM Cloud, Cloud sync, Settings → Summaries) |
+| Copy | sentence case everywhere ("Mind map", "Open settings"); product and page names keep their case (CatchM, Settings → Summaries) |

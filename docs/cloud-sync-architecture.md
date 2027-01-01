@@ -1,6 +1,8 @@
 # CatchM Cloud — E2EE account sync architecture
 
-- Status: proposal (not yet an active milestone)
+- Status: retired. Accounts and cloud sync were removed from the app;
+  see `docs/plans/active/pair-sync.md`. The server side stays up for
+  installed versions.
 - Date: 2026-09-20
 - Supersedes: `docs/research-sync.md` (BYOS) for the sync feature —
   BYOS is explicitly not what's being built; kept for reference only.

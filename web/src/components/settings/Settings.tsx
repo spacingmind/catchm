@@ -1,7 +1,7 @@
 import { useEffect, type ComponentType } from "react"
 import {
   Boxes,
-  Cloud,
+  RefreshCw,
   Keyboard,
   Languages,
   Mic,
@@ -18,9 +18,9 @@ import { useTranslation } from "react-i18next"
 import { cn } from "cn"
 
 import { SettingsAppearance } from "@/components/settings/SettingsAppearance"
-import { SettingsCloudSync } from "@/components/settings/SettingsCloudSync"
 import { SettingsMcp } from "@/components/settings/SettingsMcp"
 import { SettingsShortcuts } from "@/components/settings/SettingsShortcuts"
+import { SettingsSync } from "@/components/settings/SettingsSync"
 import { SettingsSummaries } from "@/components/settings/SettingsSummaries"
 import { SettingsSystem } from "@/components/settings/SettingsSystem"
 import { SettingsTranscription } from "@/components/settings/SettingsTranscription"
@@ -48,7 +48,7 @@ const ALL_SECTIONS = [
   { id: "transcription", labelKey: "settings.nav.transcription", icon: Speech, Page: SettingsTranscription },
   { id: "translation", labelKey: "settings.nav.translation", icon: Languages, Page: SettingsTranslation },
   { id: "summaries", labelKey: "settings.nav.summaries", icon: Sparkles, Page: SettingsSummaries },
-  { id: "cloud", labelKey: "settings.nav.cloudSync", icon: Cloud, Page: SettingsCloudSync },
+  { id: "sync", labelKey: "settings.nav.sync", icon: RefreshCw, Page: SettingsSync },
   // Not desktop-only: `catchm serve` runs the same MCP server.
   { id: "mcp", labelKey: "settings.nav.mcp", icon: Plug, Page: SettingsMcp },
   { id: "appearance", labelKey: "settings.nav.appearance", icon: Palette, Page: SettingsAppearance },

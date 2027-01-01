@@ -20,7 +20,7 @@ const points: { Icon: LucideIcon; title: string; body: string }[] = [
   {
     Icon: LockKeyhole,
     title: "Sync only if you want it",
-    body: "Sign up to sync across your devices. Meetings are locked with your password before they leave this computer, so CatchM can't read them.",
+    body: "Copy everything to another computer with a one-time code. No account. It's encrypted on the way, and our server keeps nothing.",
   },
 ];
 

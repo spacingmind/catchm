@@ -96,3 +96,13 @@ export function formatDay(ymd: string | null | undefined): string {
 export function formatMonth(d: Date): string {
   return fmts().month.format(d)
 }
+
+/** File sizes in decimal units, as the OS shows them: "12 MB", "1.4 GB". */
+export function formatBytes(bytes: number): string {
+  const [unit, size] = bytes >= 1e9 ? (["gigabyte", 1e9] as const) : bytes >= 1e6 ? (["megabyte", 1e6] as const) : (["kilobyte", 1e3] as const)
+  return new Intl.NumberFormat(activeLocale(), {
+    style: "unit",
+    unit,
+    maximumFractionDigits: unit === "gigabyte" ? 1 : 0,
+  }).format(bytes / size)
+}

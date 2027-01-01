@@ -19,7 +19,6 @@ import (
 
 	"github.com/spacingmind/catchm/internal/batch"
 	"github.com/spacingmind/catchm/internal/capture"
-	"github.com/spacingmind/catchm/internal/cloudsync"
 	"github.com/spacingmind/catchm/internal/config"
 	"github.com/spacingmind/catchm/internal/mcpserver"
 	"github.com/spacingmind/catchm/internal/meeting"
@@ -53,12 +52,8 @@ type Server struct {
 	mu        sync.Mutex
 	pipelines map[string]*pipeline.Pipeline
 
-	// cloud is the in-memory-only cloud-sync session; nil when logged
-	// out. See cloud.go.
-	cloud   *cloudState
-	syncNow func() (*cloudsync.SyncResult, error)
-	// newCloudClient is a seam for tests to swap in a fake backend.
-	newCloudClient func() *cloudsync.Client
+	// pair is the sync with another computer. See pair.go.
+	pair pairing
 	// mcpHTTP is the local MCP HTTP transport (docs/plans/completed/local-mcp.md).
 	mcpHTTP *mcpserver.HTTPServer
 }
@@ -94,10 +89,9 @@ func New(surface *tools.Surface, cfg *config.Config) *Server {
 				_ = stt.NewSonioxAsyncEngine(cfg.Soniox.APIKey, "").CleanupStale(ctx)
 			}()
 		},
-		newTranslator:  buildTranslator,
-		newSummarizer:  summarize.New,
-		pipelines:      map[string]*pipeline.Pipeline{},
-		newCloudClient: nil,
+		newTranslator: buildTranslator,
+		newSummarizer: summarize.New,
+		pipelines:     map[string]*pipeline.Pipeline{},
 	}
 	surface.SetSelf(func() meeting.Self {
 		s.mu.Lock()
@@ -162,20 +156,10 @@ func (s *Server) routes() {
 	})
 	s.mux.HandleFunc("GET /api/summary/status", s.handleSummaryStatus)
 
-	s.mux.HandleFunc("POST /api/cloud/signup", s.handleCloudSignup)
-	s.mux.HandleFunc("POST /api/cloud/login", s.handleCloudLogin)
-	s.mux.HandleFunc("POST /api/cloud/logout", s.handleCloudLogout)
-	s.mux.HandleFunc("GET /api/cloud/status", s.handleCloudStatus)
-	s.mux.HandleFunc("POST /api/cloud/sync", s.handleCloudSync)
-	s.mux.HandleFunc("POST /api/cloud/recover", s.handleCloudRecover)
-	s.mux.HandleFunc("POST /api/cloud/change-password", s.handleCloudChangePassword)
-	s.mux.HandleFunc("PUT /api/cloud/server", s.handleCloudServer)
-	s.mux.HandleFunc("GET /api/cloud/sessions", s.handleCloudSessions)
-	s.mux.HandleFunc("DELETE /api/cloud/sessions/{id}", s.handleCloudRevokeSession)
-	s.mux.HandleFunc("POST /api/cloud/sessions/revoke-others", s.handleCloudRevokeOtherSessions)
-	s.mux.HandleFunc("POST /api/cloud/totp/setup", s.handleCloudTOTPSetup)
-	s.mux.HandleFunc("POST /api/cloud/totp/enable", s.handleCloudTOTPEnable)
-	s.mux.HandleFunc("POST /api/cloud/totp/disable", s.handleCloudTOTPDisable)
+	s.mux.HandleFunc("GET /api/pair", s.handlePairStatus)
+	s.mux.HandleFunc("POST /api/pair/host", s.handlePairHost)
+	s.mux.HandleFunc("POST /api/pair/join", s.handlePairJoin)
+	s.mux.HandleFunc("POST /api/pair/cancel", s.handlePairCancel)
 
 	// Serves the embedded web UI for anything not matched above (with SPA
 	// fallback); see webui.go. Registered last for readability only — Go's

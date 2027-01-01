@@ -1,6 +1,6 @@
 //go:build e2e
 
-// Package e2e runs the real internal/update and internal/cloudsync
+// Package e2e runs the real internal/update and internal/pairsync
 // clients against a live catchm-api Worker (wrangler dev, --local
 // R2/D1) — the actual cross-repo contract, not an in-process fixture.
 // It never runs under a plain `go test ./...` (see the build tag
@@ -22,12 +22,12 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -36,7 +36,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spacingmind/catchm/internal/cloudsync"
+	"github.com/spacingmind/catchm/internal/meeting"
+	"github.com/spacingmind/catchm/internal/pairsync"
 	"github.com/spacingmind/catchm/internal/update"
 )
 
@@ -48,7 +49,6 @@ func workerHost() string {
 }
 
 func updateBaseURL() string { return "http://" + workerHost() + "/update" }
-func cloudBaseURL() string  { return "http://" + workerHost() }
 
 // cloudRepoDir locates the catchm-api checkout this test shells
 // out to for local R2 mutation (wrangler r2 object get/put/delete
@@ -102,30 +102,6 @@ func backupAndRestore(t *testing.T, key string) {
 	t.Cleanup(func() {
 		r2Local(t, "put", key, "--file", backup)
 	})
-}
-
-func signup(t *testing.T, c *cloudsync.Client, email string) string {
-	t.Helper()
-	token, _, err := c.Signup(cloudsync.SignupRequest{
-		Email:             email,
-		AuthHash:          "hash-" + email,
-		AuthSalt:          "salt-" + email,
-		KDFParams:         `{"time":2}`,
-		WrappedMasterKey:  "wmk-" + email,
-		KeyWrapParams:     `{"time":2}`,
-		RecoverySalt:      "rsalt-" + email,
-		RecoveryAuthHash:  "rhash-" + email,
-		RecoveryBlob:      "rb-" + email,
-		RecoveryKDFParams: `{"time":2}`,
-	})
-	if err != nil {
-		t.Fatalf("signup: %v", err)
-	}
-	return token
-}
-
-func uniqueEmail(tag string) string {
-	return fmt.Sprintf("e2e-%s-%d@example.com", tag, time.Now().UnixNano())
 }
 
 // --- Part A: update endpoints, against the real Worker ---
@@ -231,96 +207,66 @@ func TestUpdateNoReleaseYetIsErrNoRelease(t *testing.T) {
 	}
 }
 
-// --- Parts A/B: cloudsync, against the real Worker ---
+// --- Part B: pair sync, through the real relay ---
 
-func TestCloudSyncPutGetRoundTrip(t *testing.T) {
-	requireWorkerUp(t)
-	c := cloudsync.NewClient(cloudBaseURL())
-	token := signup(t, c, uniqueEmail("roundtrip"))
-
-	plaintext := make([]byte, 4096)
-	if _, err := rand.Read(plaintext); err != nil {
+func newPairOptions(t *testing.T, name, id string) pairsync.Options {
+	t.Helper()
+	dir := t.TempDir()
+	store, err := meeting.NewStore(filepath.Join(dir, "meetings"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	version, conflict, err := c.PutBlob(token, "meet-1", plaintext, 0)
-	if err != nil || conflict != nil {
-		t.Fatalf("PutBlob: err=%v conflict=%+v", err, conflict)
-	}
-	if version != 1 {
-		t.Fatalf("version = %d, want 1", version)
-	}
-
-	got, gotVersion, err := c.GetBlob(token, "meet-1")
-	if err != nil {
-		t.Fatalf("GetBlob: %v", err)
-	}
-	if string(got) != string(plaintext) || gotVersion != 1 {
-		t.Fatalf("GetBlob returned %d bytes at version %d", len(got), gotVersion)
-	}
+	return pairsync.Options{Store: store, StateDir: dir, RelayURL: "http://" + workerHost(), DeviceName: name, DeviceID: strings.Repeat(id, 32)}
 }
 
-func TestCloudSyncPutBlobOverCapIsRejected(t *testing.T) {
+func TestPairSyncThroughRealRelay(t *testing.T) {
 	requireWorkerUp(t)
-	c := cloudsync.NewClient(cloudBaseURL())
-	token := signup(t, c, uniqueEmail("overcap"))
-
-	// MAX_BLOB_BYTES is 5 MiB (wrangler.toml); one byte over it.
-	oversized := make([]byte, 5*1024*1024+1)
-	if _, err := rand.Read(oversized); err != nil {
-		t.Fatal(err)
-	}
-	_, conflict, err := c.PutBlob(token, "too-big", oversized, 0)
-	if !errors.Is(err, cloudsync.ErrBlobTooLarge) {
-		t.Fatalf("err = %v (conflict=%+v), want ErrBlobTooLarge", err, conflict)
-	}
-}
-
-// TestCloudSyncListBlobsPaginatesAcrossRealServerPages exercises the
-// actual next_cursor pagination end to end. internal/cloudsync.Client
-// has no knob to shrink the server's page size (DEFAULT_LIST_LIMIT is
-// 500, hardcoded server-side — see catchm-api's listBlobs), so
-// the only way to force the real Worker across more than one page
-// through the real client is to actually exceed that limit: this pushes
-// 501 blobs into a fresh account and asserts ListBlobs's cursor-following
-// loop (internal/cloudsync/client.go) returns every one of them, in
-// ascending id order, deduplicated. (internal/cloudsync/client_test.go
-// already covers the cursor-following logic itself against a mock
-// server with a forced page size of 1 — this test's job is only to
-// confirm the real server's envelope and ordering match what that
-// logic expects.)
-func TestCloudSyncListBlobsPaginatesAcrossRealServerPages(t *testing.T) {
-	requireWorkerUp(t)
-	if testing.Short() {
-		t.Skip("short mode: skipping the 501-blob pagination push")
-	}
-	c := cloudsync.NewClient(cloudBaseURL())
-	token := signup(t, c, uniqueEmail("pagination"))
-
-	const total = 501 // one past DEFAULT_LIST_LIMIT: forces a real second page
-	want := make(map[string]bool, total)
-	for i := 0; i < total; i++ {
-		id := fmt.Sprintf("blob-%04d", i)
-		want[id] = true
-		if _, conflict, err := c.PutBlob(token, id, []byte(id), 0); err != nil || conflict != nil {
-			t.Fatalf("PutBlob(%s): err=%v conflict=%+v", id, err, conflict)
+	a, b := newPairOptions(t, "Mac", "a"), newPairOptions(t, "PC", "b")
+	recording := make([]byte, 30<<20)
+	_, _ = rand.Read(recording)
+	var ids []string
+	for _, side := range []pairsync.Options{a, b} {
+		m, err := side.Store.Start("Meeting on "+side.DeviceName, time.Now(), meeting.StartOptions{})
+		if err != nil {
+			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(side.Store.Root(), m.ID, "audio.wav"), recording, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, m.ID)
 	}
 
-	metas, err := c.ListBlobs(token)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	code, hosted := make(chan string, 1), make(chan error, 1)
+	go func() {
+		_, err := pairsync.Host(ctx, a, true, func(c string, _ time.Time) { code <- c })
+		hosted <- err
+	}()
+	var typed string
+	select {
+	case typed = <-code:
+	case err := <-hosted:
+		t.Fatalf("host: %v", err)
+	}
+	start := time.Now()
+	res, err := pairsync.Join(ctx, b, typed)
 	if err != nil {
-		t.Fatalf("ListBlobs: %v", err)
+		t.Fatalf("guest: %v", err)
 	}
-	if len(metas) != total {
-		t.Fatalf("got %d blobs, want %d", len(metas), total)
+	if err := <-hosted; err != nil {
+		t.Fatalf("host: %v", err)
 	}
-	seen := make(map[string]bool, total)
-	for _, m := range metas {
-		if seen[m.ID] {
-			t.Fatalf("duplicate blob %q across pages", m.ID)
+	t.Logf("60 MB both ways in %v, %+v", time.Since(start), res)
+	for _, side := range []pairsync.Options{a, b} {
+		for _, id := range ids {
+			got, _ := os.ReadFile(filepath.Join(side.Store.Root(), id, "audio.wav"))
+			if !bytes.Equal(got, recording) {
+				t.Errorf("%s: recording of %s is missing or damaged", side.DeviceName, id)
+			}
 		}
-		seen[m.ID] = true
-		if !want[m.ID] {
-			t.Fatalf("unexpected blob %q", m.ID)
-		}
+	}
+	if _, err := pairsync.Join(ctx, b, typed); !errors.Is(err, pairsync.ErrNoHost) {
+		t.Errorf("used code: %v", err)
 	}
 }

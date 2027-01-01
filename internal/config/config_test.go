@@ -145,7 +145,7 @@ func TestConfigSaveLoadRoundTrip(t *testing.T) {
 		UILanguage: "vi",
 		WhisperURL: "http://localhost:9999",
 		Soniox:     SonioxConfig{APIKey: "sk-secret", URL: "wss://example.com/ws"},
-		Cloud:      CloudConfig{APIBaseURL: defaultCloudURL},
+		Cloud:      CloudConfig{APIBaseURL: DefaultRelayURL},
 		Translate: TranslateConfig{
 			Provider:   TranslateNone,
 			Host:       "http://localhost:1234",

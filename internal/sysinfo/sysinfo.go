@@ -74,3 +74,13 @@ func existingAncestor(p string) string {
 		p = parent
 	}
 }
+
+// FreeBytes is the free space on the disk that holds path, or -1 when
+// it can't be read.
+func FreeBytes(path string) int64 {
+	n, err := freeDisk(path)
+	if err != nil {
+		return -1
+	}
+	return int64(min(n, math.MaxInt64))
+}
