@@ -366,6 +366,14 @@ func TestNoSpace(t *testing.T) {
 	if _, err := b.store.Get(id); err == nil {
 		t.Error("copied anyway")
 	}
+
+	// A full computer that only sends is fine.
+	b.opts.FreeBytes = nil
+	a.opts.FreeBytes = func() int64 { return 0 }
+	mustPair(t, a, b)
+	if b.title(id) != "Call" {
+		t.Error("not copied")
+	}
 }
 
 func TestOffline(t *testing.T) {

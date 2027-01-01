@@ -314,7 +314,8 @@ func (s *session) run(audio bool) error {
 	for _, st := range send {
 		total += st.size
 	}
-	if s.o.FreeBytes != nil {
+	// A full computer can still send everything to a new one.
+	if s.o.FreeBytes != nil && in > 0 {
 		if free := s.o.FreeBytes(); free >= 0 && in+keepFree > free {
 			return ErrNoSpace
 		}
