@@ -154,15 +154,6 @@ export const OPTIONS: readonly SetupOption[] = [
     section: "translation",
   },
   {
-    id: "catchm-cloud",
-    module: "summaries",
-    side: "cloud",
-    labelKey: "setup.options.catchmCloud",
-    descKey: "setup.options.catchmCloudDesc",
-    badges: ["free"],
-    section: "summaries",
-  },
-  {
     id: "openai",
     module: "summaries",
     side: "cloud",
@@ -316,9 +307,9 @@ export function refineCloudEngine(config: AppConfig): CloudSttEngine | null {
 
 /** What a preset puts in each module. Custom keeps what's there. Cloud
  *  leaves translation to Soniox (which translates on its own), so a new
- *  user needs one key, not two. */
+ *  user needs one key to start, and another only for summaries. */
 export const PRESETS: Record<Exclude<Preset, "custom">, OptionValue> = {
-  cloud: { transcription: "soniox", translation: "none", summaries: "catchm-cloud" },
+  cloud: { transcription: "soniox", translation: "none", summaries: "openai" },
   selfhost: { transcription: "whisper", translation: "ollama", summaries: "ollama" },
 }
 
@@ -506,11 +497,6 @@ export function summaryNeed(st: SummaryStatus): string {
       return st.ollama?.reachable
         ? i18next.t("setup.status.summaryModelMissing", { model: st.ollama.model })
         : i18next.t("setup.status.ollamaDown")
-    case "catchm-cloud":
-      if (!st.cloud?.logged_in) return i18next.t("setup.status.cloudLogin")
-      if (!st.cloud.consent) return i18next.t("setup.status.cloudConsent")
-      if (st.cloud.remaining_today === 0) return i18next.t("setup.status.cloudUsedUp")
-      return st.reason ?? i18next.t("setup.status.notReadyFallback")
     case "openai":
       return i18next.t("setup.status.setUpLlm")
     default:

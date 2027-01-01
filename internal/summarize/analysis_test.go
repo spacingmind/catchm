@@ -3,7 +3,6 @@ package summarize
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -313,37 +312,6 @@ func TestExtractionProjectionKeepsStatuses(t *testing.T) {
 	}
 }
 
-func TestLiftExtraction(t *testing.T) {
-	a := liftExtraction(Extraction{
-		Summary:      "s",
-		Participants: []string{"Sam", "Alex", "sam"},
-		Decisions:    []meeting.Decision{{Text: "Ship", Scope: "Q3"}},
-		ActionItems: []meeting.ActionItem{
-			{Text: "Demo", Owner: "sam", Due: "Friday"},
-			{Text: "Notes", Owner: "Kim", Due: "2026-10-01"},
-		},
-	})
-	if len(a.Topics) != 0 || len(a.People) != 2 || a.People[0].Key != "person:sam" || a.People[0].Name != "Sam" {
-		t.Fatalf("lifted = %+v", a)
-	}
-	if a.Decisions[0].ID != "d1" || a.Decisions[0].Scope != "Q3" || len(a.Decisions[0].Evidence) != 0 {
-		t.Fatalf("decision = %+v", a.Decisions[0])
-	}
-	if a.Actions[0].Owner != "person:sam" || a.Actions[0].DueText != "Friday" || a.Actions[0].Due != "" ||
-		a.Actions[1].Owner != "Kim" || a.Actions[1].Due != "2026-10-01" {
-		t.Fatalf("actions = %+v", a.Actions)
-	}
-	// A validated lift has nothing to fix but the unlisted owner.
-	issues := Validate(&a, nil)
-	if len(issues) != 1 || !strings.Contains(issues[0], `owner reference "Kim"`) {
-		t.Fatalf("issues = %q", issues)
-	}
-	ex := a.Extraction()
-	if ex.ActionItems[0].Owner != "Sam" || ex.ActionItems[0].Text != "Demo (due: Friday)" {
-		t.Fatalf("round trip = %+v", ex.ActionItems)
-	}
-}
-
 func TestMergeAnalysesByKeyRemapsIDs(t *testing.T) {
 	parts := []Analysis{
 		{
@@ -558,30 +526,4 @@ func TestSummarizeMeetingWithOpenAIWritesAnalysis(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkRichAnalysis(t, s, m.ID, ProviderOpenAI, "llama-3.3")
-}
-
-func TestSummarizeMeetingWithCloudLiftsReply(t *testing.T) {
-	fixClock(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, strings.TrimSuffix(goodReply, "}")+`,"remaining_today":4}`)
-	}))
-	defer srv.Close()
-
-	s := newTestStore(t)
-	m := fixtureMeeting(t, s)
-	if err := SummarizeMeeting(context.Background(), s, m.ID, &Cloud{BaseURL: srv.URL, Token: "tok", Consent: true}); err != nil {
-		t.Fatal(err)
-	}
-	a := readAnalysis(t, s, m.ID)
-	if a.Generated.Provider != ProviderCloud || len(a.Topics) != 0 || len(a.People) != 2 ||
-		a.Actions[0].Owner != "person:sam" || len(a.Actions[0].Evidence) != 0 || len(a.Issues) != 0 {
-		t.Fatalf("lifted analysis = %+v", a)
-	}
-	if mm := BuildMindMap(a, m.Title); len(mm.Children) != 1 || mm.Children[0].Label != "Other" {
-		t.Fatalf("mind map = %+v", mm)
-	}
-	got, _ := s.Get(m.ID)
-	if got.Summary != "Synced on Q3." || got.ActionItems[0] != (meeting.ActionItem{Text: "Prepare demo", Owner: "sam"}) {
-		t.Fatalf("frontmatter = %+v", got)
-	}
 }

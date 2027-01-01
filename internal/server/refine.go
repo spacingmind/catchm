@@ -223,23 +223,20 @@ func (s *Server) handleRefine(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Build the summarizer before the (slow) batch pass: its checks are
-	// config-only, so a missing cloud consent or provider setup answers
-	// at once, and nothing reaches the cloud without consent.
+	// config-only, so a missing provider setup answers at once.
 	s.mu.Lock()
 	cfg := *s.cfg
 	s.mu.Unlock()
-	auth := s.cloudAuth()
-	sum, err := s.newSummarizer(&cfg, auth)
+	sum, err := s.newSummarizer(&cfg)
 	if err != nil && !skip(err) {
 		respondSummaryErr(w, err)
 		return
 	}
-	// Then the status endpoint's probes (Ollama up with the model, cloud
-	// quota left), so a summary that can't run fails before minutes of
-	// batch transcription. An unreachable quota endpoint doesn't block.
+	// Then the status endpoint's probe (Ollama up with the model), so a
+	// summary that can't run fails before minutes of batch transcription.
 	if skipped == "" {
 		readyCtx, cancel := context.WithTimeout(r.Context(), refineReadyTimeout)
-		st := summaryReadiness(readyCtx, &cfg, auth, false)
+		st := summaryReadiness(readyCtx, &cfg, false)
 		cancel()
 		if err := st.err(); err != nil && !skip(err) {
 			respondSummaryErr(w, err)

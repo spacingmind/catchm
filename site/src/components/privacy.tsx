@@ -43,9 +43,7 @@ export function Privacy() {
         </ul>
         <p className="mt-10 max-w-2xl text-sm text-subtle">
           Self-hosted engines send nothing off your computer; a cloud service
-          sees the audio or text it works on, under your own account. That includes summaries made with CatchM
-          Cloud, which send the transcript unencrypted to be summarised. It
-          isn&rsquo;t stored.
+          sees the audio or text it works on, under your own account.
         </p>
         <p className="mt-3 max-w-2xl text-sm text-subtle">
           Don&rsquo;t take our word for it: CatchM is open source under the MIT

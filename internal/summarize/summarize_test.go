@@ -53,21 +53,16 @@ func kindOf(err error) Kind {
 	return ""
 }
 
-func TestParseExtraction(t *testing.T) {
-	ex, err := parseExtraction(`Here is the JSON: {"summary":"s","participants":["alex"],"decisions":[{"text":"freeze scope"}],"action_items":[{"text":"demo","owner":"sam"}]} done.`)
-	if err != nil {
-		t.Fatal(err)
+func TestParseReplyToleratesProseAndFences(t *testing.T) {
+	for _, raw := range []string{
+		`Here is the JSON: {"summary":"s"} done.`,
+		"```json\n{\"summary\":\"s\"}\n```",
+	} {
+		if a, err := parseReply(raw); err != nil || a.Summary != "s" {
+			t.Fatalf("parseReply(%q) = %+v, %v", raw, a, err)
+		}
 	}
-	if ex.Summary != "s" || len(ex.Participants) != 1 || ex.Decisions[0].Text != "freeze scope" || ex.ActionItems[0].Owner != "sam" {
-		t.Fatalf("extraction = %+v", ex)
-	}
-
-	// Fenced output parses too.
-	if _, err := parseExtraction("```json\n{\"summary\":\"s\"}\n```"); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := parseExtraction("no json here"); err == nil {
+	if _, err := parseReply("no json here"); err == nil {
 		t.Fatal("expected error for non-JSON result")
 	}
 }
@@ -210,43 +205,29 @@ func TestSummarizeMeetingSetsRefined(t *testing.T) {
 	}
 }
 
-func TestNewSelectsProviderAndGuardsConsent(t *testing.T) {
+func TestNewSelectsProvider(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Translate.Host = "http://127.0.0.1:11434"
 	cfg.Summary.OllamaModel = "qwen3.5:9b"
-	if s, err := New(cfg, CloudAuth{}); err != nil {
+	if s, err := New(cfg); err != nil {
 		t.Fatal(err)
 	} else if _, ok := s.(*Ollama); !ok {
 		t.Fatalf("default provider = %T, want *Ollama", s)
 	}
 
 	cfg.Summary.Provider = ProviderOpenAI
-	if _, err := New(cfg, CloudAuth{}); kindOf(err) != KindNotReady {
+	if _, err := New(cfg); kindOf(err) != KindNotReady {
 		t.Fatalf("openai without base url: err = %v", err)
 	}
 	cfg.LLM = config.LLMConfig{Preset: config.LLMCustom, BaseURL: "http://x/v1", StrongModel: "m", APIKey: "k"}
-	if s, err := New(cfg, CloudAuth{}); err != nil {
+	if s, err := New(cfg); err != nil {
 		t.Fatal(err)
 	} else if _, ok := s.(*OpenAI); !ok {
 		t.Fatalf("openai provider = %T", s)
 	}
 
-	cfg.Summary.Provider = ProviderCloud
-	if _, err := New(cfg, CloudAuth{BaseURL: "http://x", Token: "tok"}); kindOf(err) != KindConsentRequired {
-		t.Fatalf("cloud without consent: err = %v", err)
-	}
-	cfg.Summary.CloudConsent = true
-	if _, err := New(cfg, CloudAuth{BaseURL: "http://x"}); kindOf(err) != KindNotReady {
-		t.Fatalf("cloud logged out: err = %v", err)
-	}
-	if s, err := New(cfg, CloudAuth{BaseURL: "http://x", Token: "tok"}); err != nil {
-		t.Fatal(err)
-	} else if _, ok := s.(*Cloud); !ok {
-		t.Fatalf("cloud provider = %T", s)
-	}
-
 	cfg.Summary.Provider = "bogus"
-	if _, err := New(cfg, CloudAuth{}); kindOf(err) != KindNotReady {
+	if _, err := New(cfg); kindOf(err) != KindNotReady {
 		t.Fatalf("unknown provider: err = %v", err)
 	}
 }
@@ -434,102 +415,14 @@ func TestOpenAIErrorsAreClassified(t *testing.T) {
 	}
 }
 
-func TestCloudSummarize(t *testing.T) {
-	var got cloudRequest
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer tok" {
-			t.Errorf("authorization = %q", r.Header.Get("Authorization"))
-		}
-		switch r.URL.Path {
-		case "/v1/summarize":
-			json.NewDecoder(r.Body).Decode(&got)
-			fmt.Fprint(w, strings.TrimSuffix(goodReply, "}")+`,"remaining_today":4}`)
-		case "/v1/summarize/quota":
-			fmt.Fprint(w, `{"remaining_today":4,"limit":5,"reset_at":"2026-09-29T00:00:00Z"}`)
-		default:
-			t.Errorf("path = %s", r.URL.Path)
-		}
-	}))
-	defer srv.Close()
-
-	c := &Cloud{BaseURL: srv.URL, Token: "tok", Consent: true}
-	in := testInput()
-	in.Guests = []string{"Bao Tran", "x@y.co", strings.Repeat("a", cloudMaxGuestChars+1)}
-	in.Me, in.MeAliases = "Minh", []string{"anh Minh"}
-	ex, err := c.Summarize(context.Background(), in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Guests) != 1 || got.Guests[0] != "Bao Tran" {
-		t.Errorf("guests sent = %v", got.Guests)
-	}
-	if got.Me == nil || got.Me.Name != "Minh" || len(got.Me.Aliases) != 1 {
-		t.Errorf("me sent = %+v", got.Me)
-	}
-	if ex.Summary != "Synced on Q3." || got.Title != "Q3 Roadmap Sync" || got.Language != "en" || !strings.Contains(got.Transcript, "freeze") {
-		t.Fatalf("extraction = %+v, request = %+v", ex, got)
-	}
-	q, err := c.Quota(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if q != (Quota{RemainingToday: 4, Limit: 5, ResetAt: "2026-09-29T00:00:00Z"}) {
-		t.Fatalf("quota = %+v", q)
-	}
-}
-
-func TestCloudQuotaExceededCarriesResetAt(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusTooManyRequests)
-		fmt.Fprint(w, `{"error":"quota_exceeded","reset_at":"2026-09-29T00:00:00Z"}`)
-	}))
-	defer srv.Close()
-	_, err := (&Cloud{BaseURL: srv.URL, Token: "tok", Consent: true}).Summarize(context.Background(), testInput())
-	var se *Error
-	if !errors.As(err, &se) || se.Kind != KindQuotaExceeded || se.ResetAt != "2026-09-29T00:00:00Z" {
-		t.Fatalf("err = %#v", err)
-	}
-}
-
-func TestCloudErrorsAreClassified(t *testing.T) {
-	for _, tc := range []struct {
-		status int
-		want   Kind
-	}{
-		{http.StatusUnauthorized, KindNotReady},
-		{http.StatusRequestEntityTooLarge, KindFailed},
-		{http.StatusServiceUnavailable, KindFailed},
-		{http.StatusInternalServerError, KindFailed},
-	} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(tc.status)
-			fmt.Fprint(w, `{"error":"ai_unavailable"}`)
-		}))
-		_, err := (&Cloud{BaseURL: srv.URL, Token: "tok", Consent: true}).Summarize(context.Background(), testInput())
-		srv.Close()
-		if kindOf(err) != tc.want {
-			t.Fatalf("status %d: err = %v, want %s", tc.status, err, tc.want)
-		}
-	}
-}
-
-func TestCloudWithoutConsentSendsNothing(t *testing.T) {
-	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
-	defer srv.Close()
-	_, err := (&Cloud{BaseURL: srv.URL, Token: "tok"}).Summarize(context.Background(), testInput())
-	if kindOf(err) != KindConsentRequired || hits.Load() != 0 {
-		t.Fatalf("err = %v, hits = %d", err, hits.Load())
-	}
-}
-
 func TestSplitTranscript(t *testing.T) {
+	perRune := func(rune) int { return 1 }
 	lines := make([]string, 50)
 	for i := range lines {
 		lines[i] = fmt.Sprintf("speaker %d: line number %d of the meeting\n", i, i)
 	}
 	transcript := strings.Join(lines, "")
-	chunks := splitTranscript(transcript, 200, runeUTF16)
+	chunks := splitTranscript(transcript, 200, perRune)
 	if len(chunks) < 2 || strings.Join(chunks, "") != transcript {
 		t.Fatalf("chunks lose or reorder text: %d chunks", len(chunks))
 	}
@@ -541,7 +434,7 @@ func TestSplitTranscript(t *testing.T) {
 
 	// One over-budget line is cut at spaces, never losing text.
 	long := strings.Repeat("abc ", 100)
-	pieces := splitTranscript(long, 50, runeUTF16)
+	pieces := splitTranscript(long, 50, perRune)
 	if strings.Join(pieces, "") != long {
 		t.Fatal("long line split loses text")
 	}
@@ -600,121 +493,6 @@ func TestChunkAndMerge(t *testing.T) {
 	}
 	if len(ex.People) != 2 {
 		t.Fatalf("people the merge dropped not restored: %v", ex.People)
-	}
-}
-
-func TestCloudChunksMergeWithoutExtraCall(t *testing.T) {
-	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/summarize/quota" {
-			fmt.Fprint(w, `{"remaining_today":5,"limit":5,"reset_at":"2026-09-29T00:00:00Z"}`)
-			return
-		}
-		n := calls.Add(1)
-		var req cloudRequest
-		json.NewDecoder(r.Body).Decode(&req)
-		if costOf(req.Transcript, runeUTF16) > cloudChunkChars {
-			t.Errorf("chunk of %d chars over the cloud cap", len(req.Transcript))
-		}
-		fmt.Fprintf(w, `{"summary":"part %d.","participants":["alex"],"decisions":[{"text":"Freeze scope"}],"action_items":[{"text":"Prepare demo","owner":"sam"}],"remaining_today":3,"provider":"workers-ai"}`, n)
-	}))
-	defer srv.Close()
-
-	in := testInput()
-	in.Transcript = longCloudTranscript(2)
-	ex, err := (&Cloud{BaseURL: srv.URL, Token: "tok", Consent: true}).Summarize(context.Background(), in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := calls.Load(); n != 2 {
-		t.Fatalf("calls = %d, want exactly one per chunk", n)
-	}
-	if !strings.HasPrefix(ex.Summary, "part 1.") || len(ex.Decisions) != 1 || len(ex.Actions) != 1 || len(ex.People) != 1 ||
-		ex.Actions[0].Owner != "sam" || len(ex.Topics) != 0 {
-		t.Fatalf("merged = %+v", ex)
-	}
-}
-
-// longCloudTranscript is just over chunks-1 cloud chunks long, so it
-// splits into exactly chunks pieces.
-func longCloudTranscript(chunks int) string {
-	line := "alex: talking about the scope freeze and the timeline.\n"
-	return strings.Repeat(line, (chunks-1)*cloudChunkChars/len(line)+10)
-}
-
-func TestCloudQuotaTooLowForChunksFailsEarly(t *testing.T) {
-	var summarizeCalls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/summarize/quota" {
-			fmt.Fprint(w, `{"remaining_today":1,"limit":5,"reset_at":"2026-09-29T00:00:00Z"}`)
-			return
-		}
-		summarizeCalls.Add(1)
-	}))
-	defer srv.Close()
-	in := testInput()
-	in.Transcript = longCloudTranscript(2)
-	_, err := (&Cloud{BaseURL: srv.URL, Token: "tok", Consent: true}).Summarize(context.Background(), in)
-	var se *Error
-	if !errors.As(err, &se) || se.Kind != KindQuotaExceeded || se.ResetAt != "2026-09-29T00:00:00Z" {
-		t.Fatalf("err = %#v", err)
-	}
-	if summarizeCalls.Load() != 0 {
-		t.Fatal("spent quota on a summary that couldn't finish")
-	}
-}
-
-func TestCloudRateLimitIsNotQuota(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusTooManyRequests)
-		fmt.Fprint(w, `{"error":"too many attempts"}`)
-	}))
-	defer srv.Close()
-	_, err := (&Cloud{BaseURL: srv.URL, Token: "tok", Consent: true}).Summarize(context.Background(), testInput())
-	if kindOf(err) != KindFailed {
-		t.Fatalf("err = %v, want summary_failed", err)
-	}
-}
-
-func TestCloud413RechunksToMaxChars(t *testing.T) {
-	const maxChars = 1000
-	var calls atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/summarize/quota" {
-			fmt.Fprint(w, `{"remaining_today":5,"limit":5,"reset_at":"x"}`)
-			return
-		}
-		calls.Add(1)
-		var req cloudRequest
-		json.NewDecoder(r.Body).Decode(&req)
-		if len(req.Transcript) > maxChars {
-			w.WriteHeader(http.StatusRequestEntityTooLarge)
-			fmt.Fprintf(w, `{"error":"transcript too large","max_chars":%d}`, maxChars)
-			return
-		}
-		fmt.Fprint(w, goodReply)
-	}))
-	defer srv.Close()
-	in := testInput()
-	in.Transcript = strings.Repeat("alex: a line about the plan.\n", 60) // ~1.8k chars
-	ex, err := (&Cloud{BaseURL: srv.URL, Token: "tok", Consent: true}).Summarize(context.Background(), in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if calls.Load() != 3 || ex.Summary == "" {
-		t.Fatalf("calls = %d (want 1 rejected + 2 re-cut), ex = %+v", calls.Load(), ex)
-	}
-
-	// A 413 without a usable max_chars is summary_failed.
-	bare := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusRequestEntityTooLarge)
-		fmt.Fprint(w, `{"error":"transcript too large"}`)
-	}))
-	defer bare.Close()
-	_, err = (&Cloud{BaseURL: bare.URL, Token: "tok", Consent: true}).Summarize(context.Background(), testInput())
-	var se *Error
-	if !errors.As(err, &se) || se.Kind != KindFailed {
-		t.Fatalf("bare 413: err = %#v", err)
 	}
 }
 

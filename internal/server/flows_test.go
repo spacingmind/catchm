@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spacingmind/catchm/internal/cloudsync"
 	"github.com/spacingmind/catchm/internal/meeting"
 	"github.com/spacingmind/catchm/internal/summarize"
 )
@@ -136,28 +135,14 @@ func TestFindFlowsEndpointNeedsAnalysis(t *testing.T) {
 	}
 }
 
-// TestFindFlowsEndpointNotReady: CatchM Cloud has no flows pass, and a
-// down Ollama is caught by the readiness check; neither sends anything.
+// TestFindFlowsEndpointNotReady: a down Ollama is caught by the
+// readiness check.
 func TestFindFlowsEndpointNotReady(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		setup  func(*testing.T, *Server)
 		reason string
 	}{
-		{"catchm cloud", func(t *testing.T, s *Server) {
-			var hits atomic.Int32
-			cloud := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
-			t.Cleanup(func() {
-				cloud.Close()
-				if hits.Load() != 0 {
-					t.Errorf("cloud called %d times", hits.Load())
-				}
-			})
-			s.newCloudClient = func() *cloudsync.Client { return cloudsync.NewClient(cloud.URL) }
-			s.cloud = &cloudState{email: "a@b.c", sessionToken: "tok"}
-			s.cfg.Summary.Provider = summarize.ProviderCloud
-			s.cfg.Summary.CloudConsent = true
-		}, "Finding flows isn't available with CatchM Cloud yet. Use your own AI provider (or Ollama) in Settings → Summaries."},
 		{"ollama down", func(t *testing.T, s *Server) {
 			down := httptest.NewServer(http.NotFoundHandler())
 			down.Close()

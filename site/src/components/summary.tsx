@@ -17,7 +17,6 @@ export function Summary() {
                 title="Who writes it"
                 items={[
                   ["Your AI provider", "cloud", "OpenAI, Gemini, Anthropic, Groq, OpenRouter and more, with your own API key."],
-                  ["CatchM Cloud", "cloud", "Free to start, hosted for you. Needs a CatchM account."],
                   ["Ollama", "local", "Runs on your computer. Free and private."],
                 ]}
               />

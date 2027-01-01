@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
-import { Check, ShieldAlert, TriangleAlert } from "lucide-react"
+import { Check, TriangleAlert } from "lucide-react"
 import i18next from "i18next"
 import { Trans, useTranslation } from "react-i18next"
 import { cn } from "cn"
 
-import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { ChoiceCard } from "@/components/settings/ChoiceCard"
 import { LlmProviderForm } from "@/components/settings/LlmProviderForm"
 import { StatusMessage } from "@/components/StatusMessage"
 import {
-  descId,
   ExternalLink,
   SaveStatus,
   SettingRow,
@@ -27,18 +25,15 @@ import {
   getSummaryStatus,
   getTranslateStatus,
   pullTranslateModel,
-  updateConfig,
   type AppConfig,
   type SummaryProvider,
   type SummaryStatus,
   type TranslateModelStatus,
 } from "@/lib/api"
-import { formatDateTime } from "@/lib/format"
 import { noAutofill } from "@/lib/inputProps"
 import { formatGb, modelDownloadGb } from "@/lib/modelSizes"
 import { navigate } from "@/lib/route"
-import { useAppConfig } from "@/hooks/useAppConfig"
-import { isOptionVisible, isSelfHostVisible, modulePatch, summaryNeed } from "@/lib/setup"
+import { isOptionVisible, modulePatch, summaryNeed } from "@/lib/setup"
 
 const OLLAMA_DOWNLOAD = "https://ollama.com/download"
 
@@ -54,12 +49,10 @@ interface ProviderOption {
 
 const PROVIDER_LABEL_KEYS = {
   ollama: "settings.summaries.providerOllama",
-  "catchm-cloud": "settings.summaries.providerCloud",
   openai: "setup.options.llm",
 } as const
 const PROVIDER_DESC_KEYS = {
   ollama: "settings.summaries.providerOllamaDesc",
-  "catchm-cloud": "settings.summaries.providerCloudDesc",
   openai: "settings.summaries.providerLlmDesc",
 } as const
 
@@ -68,11 +61,6 @@ const PROVIDERS: ProviderOption[] = [
     value: "ollama",
     labelKey: "settings.summaries.providerOllama",
     descriptionKey: "settings.summaries.providerOllamaDesc",
-  },
-  {
-    value: "catchm-cloud",
-    labelKey: "settings.summaries.providerCloud",
-    descriptionKey: "settings.summaries.providerCloudDesc",
   },
   {
     value: "openai",
@@ -178,74 +166,6 @@ const SETUP_POLL_MS = 5000
 
 const CUSTOM_MODEL = "custom"
 
-/**
- * Asks once before any transcript goes to CatchM Cloud, and saves the
- * answer (summary.cloud_consent). With `select`, accepting also makes
- * CatchM Cloud the summary provider. Used by Settings → Summaries and by
- * the meeting page when a summary is refused for missing consent.
- * Focus moves into the dialog and returns on close (ConfirmDialog).
- */
-export function CloudConsentDialog({
-  open,
-  onOpenChange,
-  onAccepted,
-  select = false,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onAccepted: (config: AppConfig) => void
-  select?: boolean
-}) {
-  const { t } = useTranslation()
-  const { config: appConfig } = useAppConfig()
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const accept = async () => {
-    if (pending) return
-    setPending(true)
-    setError(null)
-    try {
-      const c = await updateConfig({
-        summary: select ? { provider: "catchm-cloud", cloud_consent: true } : { cloud_consent: true },
-      })
-      setPending(false)
-      onAccepted(c)
-      onOpenChange(false)
-      setError(null)
-    } catch (err) {
-      setPending(false)
-      setError(t("settings.summaries.consentSaveError", { error: errorMessage(err) }))
-    }
-  }
-
-  return (
-    <ConfirmDialog
-      open={open}
-      onOpenChange={(next) => {
-        // A failure from last time shouldn't greet the next opening.
-        if (!next) setError(null)
-        onOpenChange(next)
-      }}
-      title={t("settings.summaries.consentTitle")}
-      description={
-        <>
-          <span className="block font-medium text-foreground">{t("settings.summaries.cloudPrivacy")}</span>
-          <span className="mt-2 block">
-            {t("settings.summaries.consentBody")}
-            {isSelfHostVisible(appConfig?.setup ?? "") && <> {t("settings.summaries.consentLocalHint")}</>}
-          </span>
-        </>
-      }
-      confirmLabel={pending ? t("settings.pieces.saving") : t("settings.summaries.consentAccept")}
-      cancelLabel={t("settings.summaries.consentCancel")}
-      pending={pending}
-      error={error}
-      onConfirm={() => void accept()}
-    />
-  )
-}
-
 interface PullState {
   running: boolean
   percent: number | null
@@ -279,10 +199,6 @@ export function SettingsSummaries() {
   const { t } = useTranslation()
   const [config, setConfig] = useState<AppConfig | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-
-  // CatchM Cloud chosen but not yet agreed to: shown as selected while
-  // the consent dialog is open, and dropped again if the user cancels.
-  const [pendingProvider, setPendingProvider] = useState<SummaryProvider | null>(null)
 
   const [modelChoice, setModelChoice] = useState("")
   const [customModel, setCustomModel] = useState("")
@@ -331,23 +247,9 @@ export function SettingsSummaries() {
   const modelSave = useConfigSave(config, setConfig)
 
   const chooseProvider = (provider: SummaryProvider) => {
-    if (!config || provider === config.summary.provider) {
-      setPendingProvider(null)
-      return
-    }
-    if (provider === "catchm-cloud" && !config.summary.cloud_consent) {
-      setPendingProvider(provider)
-      return
-    }
-    setPendingProvider(null)
+    if (!config || provider === config.summary.provider) return
     // Leaving the Cloud preset's provider makes the setup Custom.
     void providerSave.put(modulePatch(config, "summaries", provider)).then((ok) => ok && refreshStatus())
-  }
-
-  const onConsentAccepted = (c: AppConfig) => {
-    setConfig(c)
-    setPendingProvider(null)
-    refreshStatus()
   }
 
   const saveOllamaModel = (model: string) => {
@@ -452,7 +354,6 @@ export function SettingsSummaries() {
   }
 
   const provider: SummaryProvider = config.summary.provider
-  const shown = pendingProvider ?? provider
   // Status for an older provider (a save just switched it) isn't shown.
   const current = status && status.provider === provider ? status : null
   const ready = current ? current.ready : null
@@ -465,9 +366,7 @@ export function SettingsSummaries() {
         current
           ? current.ready
             ? t("settings.summaries.statusReady", { create: t("meetingDetail.createSummary") })
-            : current.provider === "openai"
-              ? (current.reason ?? t("settings.summaries.notReadyYet"))
-              : summaryNeed(current)
+            : summaryNeed(current)
           : t("settings.system.checking")
       }
       control={
@@ -718,64 +617,14 @@ export function SettingsSummaries() {
     </SettingsSection>
   )
 
-  const cloud = current?.cloud
-  const quotaText = (() => {
-    if (!cloud) return t("settings.system.checking")
-    if (!cloud.logged_in) return t("settings.summaries.quotaLogin")
-    if (cloud.remaining_today == null || cloud.limit == null) {
-      return t("settings.summaries.quotaCheckError")
-    }
-    const resets = cloud.reset_at ? ` ${t("settings.summaries.quotaResets", { date: formatDateTime(cloud.reset_at) })}` : ""
-    return t("settings.summaries.quotaLeft", { remaining: cloud.remaining_today, limit: cloud.limit }) + resets
-  })()
-
-  const cloudDetails = (
-    <SettingsSection title={t("settings.summaries.cloudTitle")} description={t("settings.summaries.cloudDesc")}>
-      <div
-        id="summary-cloud-privacy"
-        className="mb-2 flex items-start gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-foreground"
-      >
-        <ShieldAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
-        <p>
-          <span className="font-medium">{t("settings.summaries.cloudPrivacy")}</span>{" "}
-          {t("settings.summaries.staysEncrypted")}
-        </p>
-      </div>
-      <SettingRow
-        label={t("settings.summaries.cloudAccountLabel")}
-        id="summary-cloud-account"
-        description={
-          cloud
-            ? cloud.logged_in
-              ? t("settings.summaries.youreLoggedIn")
-              : t("settings.summaries.cloudAccountLogin")
-            : t("settings.system.checking")
-        }
-        control={
-          cloud && !cloud.logged_in ? (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => navigate({ name: "settings", section: "cloud" })}
-              aria-describedby={descId("summary-cloud-account")}
-            >
-              {t("settings.summaries.openCloudSync")}
-            </Button>
-          ) : (
-            <ReadyBadge ready={cloud ? cloud.logged_in : null}>{cloud && t("settings.cloudSync.loggedIn")}</ReadyBadge>
-          )
-        }
-      />
-      <SettingRow label={t("settings.summaries.quotaLabel")} id="summary-cloud-quota" description={quotaText} control={null} />
-    </SettingsSection>
-  )
-
   const llmDetails = (
     <SettingsSection title={t("setup.options.llm")} description={t("settings.summaries.llmDesc")}>
       <p className="text-sm text-muted-foreground">{t("settings.summaries.llmShared")}</p>
       <LlmProviderForm config={config} onSaved={setConfig} onChanged={refreshStatus} idPrefix="summary-llm" />
     </SettingsSection>
   )
+
+  const providers = PROVIDERS.filter((p) => isOptionVisible(config.setup, "summaries", p.value))
 
   return (
     <div>
@@ -789,23 +638,33 @@ export function SettingsSummaries() {
             {t("settings.summaries.providerHelp")}
           </p>
           <div className="mt-2 grid gap-2">
-            {PROVIDERS.filter((p) => isOptionVisible(config.setup, "summaries", p.value)).map((p) => (
+            {providers.map((p) => (
               <ChoiceCard
                 key={p.value}
                 name="summary-provider"
                 value={p.value}
-                checked={shown === p.value}
+                checked={provider === p.value}
                 onChange={(v) => chooseProvider(v as SummaryProvider)}
                 title={t(PROVIDER_LABEL_KEYS[p.value])}
                 description={t(PROVIDER_DESC_KEYS[p.value])}
-                extra={
-                  p.value === "catchm-cloud" ? (
-                    <span className="mt-1 block font-medium text-foreground">{t("settings.summaries.cloudPrivacy")}</span>
-                  ) : undefined
-                }
               />
             ))}
           </div>
+          {providers.length === 1 && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <p id="summary-one-choice" className="text-sm text-muted-foreground">
+                {t("settings.summaries.oneChoice")}
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => navigate({ name: "settings", section: "setup" })}
+                aria-describedby="summary-one-choice"
+              >
+                {t("settings.transcription.changeSetup")}
+              </Button>
+            </div>
+          )}
           <SaveStatus state={providerSave.save.state} error={providerSave.save.error} className="mt-2" />
         </fieldset>
         <StatusMessage tone="error" className="mt-3 break-words">
@@ -815,17 +674,7 @@ export function SettingsSummaries() {
       </SettingsSection>
 
       {provider === "ollama" && ollamaDetails}
-      {provider === "catchm-cloud" && cloudDetails}
       {provider === "openai" && llmDetails}
-
-      <CloudConsentDialog
-        open={pendingProvider === "catchm-cloud"}
-        onOpenChange={(open) => {
-          if (!open) setPendingProvider(null)
-        }}
-        onAccepted={onConsentAccepted}
-        select
-      />
     </div>
   )
 }

@@ -33,7 +33,7 @@ func runCLI(t *testing.T, sum summarize.Summarizer, args ...string) (code int, s
 	t.Setenv("CATCHM_HOME", home)
 	var out, errb bytes.Buffer
 	code = runEval(context.Background(), args, &out, &errb,
-		func(c *config.Config, _ summarize.CloudAuth) (summarize.Summarizer, error) {
+		func(c *config.Config) (summarize.Summarizer, error) {
 			cfg = c
 			return sum, nil
 		})
@@ -83,13 +83,6 @@ func TestEvalNothingEvaluated(t *testing.T) {
 	code, stdout, stderr, _ := runCLI(t, down, "--dir", goldDir)
 	if code != 1 || !strings.Contains(stderr, "no file could be evaluated") || !strings.Contains(stdout, "Ollama isn't running") {
 		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
-	}
-}
-
-func TestEvalCloudUnsupported(t *testing.T) {
-	code, _, stderr, cfg := runCLI(t, fixedSummarizer{}, "--dir", goldDir, "--provider", "catchm-cloud")
-	if code != 1 || cfg != nil || !strings.Contains(stderr, "not supported from the CLI yet") {
-		t.Fatalf("exit %d, summarizer built: %v, stderr: %s", code, cfg != nil, stderr)
 	}
 }
 

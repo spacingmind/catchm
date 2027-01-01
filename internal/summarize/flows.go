@@ -14,8 +14,7 @@ import (
 // walks through: the on-demand flows pass, separate from Summarize so
 // the summary schema stays small. a is the meeting's analysis, whose
 // people and topics the flows reuse. Errors are *Error values; the flows
-// are not yet validated (see ValidateFlows). Ollama and OpenAI implement
-// it; CatchM Cloud doesn't yet.
+// are not yet validated (see ValidateFlows).
 type FlowFinder interface {
 	FindFlows(ctx context.Context, in Input, a Analysis) ([]Flow, error)
 }

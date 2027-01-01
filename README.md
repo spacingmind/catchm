@@ -94,8 +94,6 @@ go run ./cmd/catchm eval --dir eval-local --json          # your own gold files,
   the count of unsupported items. `-` means the metric doesn't apply to
   that file.
 - The command reads the config from `CATCHM_HOME` and never writes to it.
-  `catchm-cloud` isn't supported from the CLI yet, because it needs the
-  app's logged-in session.
 
 ## Layout
 

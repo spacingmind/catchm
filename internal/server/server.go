@@ -45,7 +45,7 @@ type Server struct {
 	newSystemSource func() (capture.Source, error)
 	newBatchEngine  func(cfg *config.Config, engine string) (stt.BatchEngine, error)
 	newTranslator   func(cfg *config.Config, model string) (translate.Translator, error)
-	newSummarizer   func(cfg *config.Config, cloud summarize.CloudAuth) (summarize.Summarizer, error)
+	newSummarizer   func(cfg *config.Config) (summarize.Summarizer, error)
 	// startSonioxCleanup runs once at construction when a Soniox key
 	// is set; a test seam so no network is touched in tests.
 	startSonioxCleanup func()
@@ -975,8 +975,7 @@ func (s *Server) handleSetActionItemStatus(w http.ResponseWriter, r *http.Reques
 }
 
 // respondSummaryErr answers a classified summary failure as
-// {error, kind} (plus reset_at for quota_exceeded); anything else is a
-// plain store error.
+// {error, kind}; anything else is a plain store error.
 func respondSummaryErr(w http.ResponseWriter, err error) {
 	var se *summarize.Error
 	if !errors.As(err, &se) {
@@ -985,15 +984,7 @@ func respondSummaryErr(w http.ResponseWriter, err error) {
 	}
 	body := map[string]string{"error": se.Message, "kind": string(se.Kind)}
 	status := http.StatusBadGateway
-	switch se.Kind {
-	case summarize.KindConsentRequired:
-		status = http.StatusConflict
-	case summarize.KindQuotaExceeded:
-		status = http.StatusTooManyRequests
-		if se.ResetAt != "" {
-			body["reset_at"] = se.ResetAt
-		}
-	case summarize.KindNotReady:
+	if se.Kind == summarize.KindNotReady {
 		status = http.StatusServiceUnavailable
 	}
 	writeJSON(w, status, body)
@@ -1218,9 +1209,8 @@ func sanitizedConfig(cfg *config.Config) map[string]any {
 		"llm_api_key_set": cfg.LLM.APIKey != "",
 		"profile":         profileJSON(cfg.Profile),
 		"summary": map[string]any{
-			"provider":      summarize.ProviderOf(cfg),
-			"ollama_model":  cfg.Summary.OllamaModel,
-			"cloud_consent": cfg.Summary.CloudConsent,
+			"provider":     summarize.ProviderOf(cfg),
+			"ollama_model": cfg.Summary.OllamaModel,
 		},
 	}
 }
@@ -1288,9 +1278,6 @@ type configRequestBody struct {
 	Summary struct {
 		Provider    string `json:"provider"`
 		OllamaModel string `json:"ollama_model"`
-		// A pointer, unlike the strings: false (revoking consent) must
-		// be settable, and omitted must still mean "leave as-is".
-		CloudConsent *bool `json:"cloud_consent"`
 	} `json:"summary"`
 }
 
@@ -1323,9 +1310,9 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Summary.Provider {
-	case "", summarize.ProviderOllama, summarize.ProviderCloud, summarize.ProviderOpenAI:
+	case "", summarize.ProviderOllama, summarize.ProviderOpenAI:
 	default:
-		httpError(w, http.StatusBadRequest, `summary.provider must be "ollama", "catchm-cloud" or "openai"`)
+		httpError(w, http.StatusBadRequest, `summary.provider must be "ollama" or "openai"`)
 		return
 	}
 	switch req.Setup {
@@ -1420,9 +1407,6 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 		updated.Profile.Aliases = *req.Profile.Aliases
 	}
 	updated.Normalize()
-	if req.Summary.CloudConsent != nil {
-		updated.Summary.CloudConsent = *req.Summary.CloudConsent
-	}
 
 	if err := config.Save(&updated); err != nil {
 		httpError(w, http.StatusInternalServerError, err.Error())

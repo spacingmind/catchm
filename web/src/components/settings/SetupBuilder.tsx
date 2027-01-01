@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { type ReactNode } from "react"
 import { cn } from "cn"
 import { Languages, Sparkles, Speech, type LucideIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
@@ -6,7 +6,6 @@ import { useTranslation } from "react-i18next"
 import { Disclosure } from "@/components/Disclosure"
 import { ChoiceCard } from "@/components/settings/ChoiceCard"
 import { descId, labelId, SaveStatus, SegmentedControl, SettingRow } from "@/components/settings/pieces"
-import { CloudConsentDialog } from "@/components/settings/SettingsSummaries"
 import { useConfigSave } from "@/components/settings/useConfigSave"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -92,7 +91,6 @@ export function SetupBuilder({
 }) {
   const { t } = useTranslation()
   const choices = currentChoices(config)
-  const [consentOpen, setConsentOpen] = useState(false)
 
   const stt = useStatusCheck(getSttStatus)
   const translateChecked = choices.translation !== "none"
@@ -156,14 +154,7 @@ export function SetupBuilder({
     const st = summary.data && summary.data.provider === choices.summaries ? summary.data : null
     if (!st) return { ready: null }
     if (st.ready) return { ready: true }
-    const text = summaryNeed(st)
-    if (st.provider === "catchm-cloud" && st.cloud?.logged_in === false) {
-      return { ready: false, text, action: { label: t("settings.summaries.openCloudSync"), run: () => openSection("cloud") } }
-    }
-    if (st.provider === "catchm-cloud" && st.cloud && !st.cloud.consent) {
-      return { ready: false, text, action: { label: t("setup.status.allow"), run: () => setConsentOpen(true) } }
-    }
-    return { ready: false, text, action: setUp("summaries") }
+    return { ready: false, text: summaryNeed(st), action: setUp("summaries") }
   }
 
   return (
@@ -237,15 +228,6 @@ export function SetupBuilder({
           </section>
         )
       })}
-
-      <CloudConsentDialog
-        open={consentOpen}
-        onOpenChange={setConsentOpen}
-        onAccepted={(c) => {
-          onSaved(c)
-          summary.refresh()
-        }}
-      />
     </div>
   )
 }

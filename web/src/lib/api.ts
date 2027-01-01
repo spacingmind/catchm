@@ -261,17 +261,15 @@ export interface TestTranslateResponse {
   translated: string
 }
 
-/** config.SummaryConfig's provider: local Ollama (default), CatchM Cloud
- *  (transcript sent unencrypted, needs cloud_consent), or any
+/** config.SummaryConfig's provider: local Ollama (default) or any
  *  OpenAI-compatible server. */
-export type SummaryProvider = "ollama" | "catchm-cloud" | "openai"
+export type SummaryProvider = "ollama" | "openai"
 
 /** The summary block of GET/PUT /api/config responses. Provider
  *  "openai" uses the shared llm block (AppConfig.llm). */
 export interface SummaryConfig {
   provider: SummaryProvider
   ollama_model: string
-  cloud_consent: boolean
 }
 
 /** llm.preset: an OpenAI-compatible service with known server and
@@ -309,21 +307,12 @@ export interface LlmConfig {
 /** GET /api/summary/status response (always 200). ready/reason describe
  *  the active provider; reason is user-facing text, present only when
  *  not ready. The backend sends every provider block, but callers must
- *  treat them as optional. The cloud quota fields are absent when
- *  logged out or when catchm-api's quota endpoint can't be reached. */
+ *  treat them as optional. */
 export interface SummaryStatus {
   provider: SummaryProvider
   ready: boolean
   reason?: string
   ollama?: { reachable: boolean; model: string; installed: boolean }
-  cloud?: {
-    logged_in: boolean
-    consent: boolean
-    remaining_today?: number
-    limit?: number
-    /** RFC3339 timestamp string. */
-    reset_at?: string
-  }
   /** The shared LLM (summary provider "openai") has a server, model and key. */
   openai?: { configured: boolean }
   /** Host facts for model recommendations, in GiB rounded to one
@@ -333,13 +322,8 @@ export interface SummaryStatus {
 }
 
 /** Classification of a summary failure on POST /api/meetings/{id}/refine
- *  (internal/summarize.Kind). consent_required answers 409 and means
- *  nothing was sent; quota_exceeded answers 429 with reset_at. */
-export type SummaryErrorKind =
-  | "summary_not_ready"
-  | "consent_required"
-  | "quota_exceeded"
-  | "summary_failed"
+ *  (internal/summarize.Kind). */
+export type SummaryErrorKind = "summary_not_ready" | "summary_failed"
 
 /** Which setup the user chose (docs/plans/completed/cloud-mode.md): ""
  *  until the first-run chooser answers; configs from before setups
@@ -424,11 +408,10 @@ export interface UpdateConfigRequest extends CloudKeyFields {
     strong_model?: string
     api_key?: string
   }
-  /** Partial like the rest. cloud_consent: false revokes consent. */
+  /** Partial like the rest. */
   summary?: {
     provider?: SummaryProvider
     ollama_model?: string
-    cloud_consent?: boolean
   }
   /** "" clears the name; lists replace the stored ones. */
   profile?: { name?: string; emails?: string[]; aliases?: string[] }
@@ -499,15 +482,12 @@ export class ApiError extends Error {
  *  .message is the user-facing text. */
 export class RefineError extends ApiError {
   kind: SummaryErrorKind
-  /** RFC3339 timestamp string; set for quota_exceeded. */
-  reset_at?: string
   /** Set when the server kept the meeting despite the failure (import). */
   meeting_id?: string
-  constructor(message: string, status: number, kind: SummaryErrorKind, resetAt?: string, body?: Record<string, unknown>) {
+  constructor(message: string, status: number, kind: SummaryErrorKind, body?: Record<string, unknown>) {
     super(message, status, body)
     this.name = "RefineError"
     this.kind = kind
-    this.reset_at = resetAt
     if (typeof body?.meeting_id === "string") this.meeting_id = body.meeting_id
   }
 }
@@ -773,7 +753,7 @@ export type MeetingAnalysisResponse = MeetingAnalysis
 /** POST /api/meetings/{id}/flows — runs the on-demand flows pass (one or
  *  more LLM calls, can take a while) and answers the updated analysis;
  *  no flows is a valid result. Throws RefineError when the error body has
- *  a kind (provider not ready, CatchM Cloud unsupported, model failed);
+ *  a kind (provider not ready, model failed);
  *  "Create a summary first." (409) is a plain ApiError. */
 export async function findFlows(id: string): Promise<MeetingAnalysisResponse> {
   try {
@@ -892,8 +872,7 @@ export async function refineMeeting(
 function withKind(err: unknown): unknown {
   const kind = err instanceof ApiError ? err.body?.kind : undefined
   if (err instanceof ApiError && typeof kind === "string") {
-    const resetAt = typeof err.body?.reset_at === "string" ? err.body.reset_at : undefined
-    return new RefineError(err.message, err.status, kind as SummaryErrorKind, resetAt, err.body)
+    return new RefineError(err.message, err.status, kind as SummaryErrorKind, err.body)
   }
   return err
 }
@@ -936,8 +915,7 @@ export function importRecording(
       const kind = body?.kind
       if (typeof body?.error === "string") message = body.error
       if (typeof kind === "string") {
-        const resetAt = typeof body?.reset_at === "string" ? body.reset_at : undefined
-        reject(new RefineError(message, xhr.status, kind as SummaryErrorKind, resetAt, body))
+        reject(new RefineError(message, xhr.status, kind as SummaryErrorKind, body))
         return
       }
       reject(new ApiError(message, xhr.status, body))

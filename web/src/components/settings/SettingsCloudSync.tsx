@@ -415,7 +415,6 @@ export function SettingsCloudSync() {
         description={
           <>
             {t("settings.cloudSync.privacyIntro")}{" "}
-            <span className="mt-1 block">{t("settings.cloudSync.summaryNote")}</span>
           </>
         }
       >

@@ -557,7 +557,7 @@ func TestImportWhisperProbeIsBounded(t *testing.T) {
 func TestRefineIfReadySkipsUnreadySummary(t *testing.T) {
 	s, store := newTestServer(t)
 	m := refinableMeeting(t, s, store)
-	s.newSummarizer = func(*config.Config, summarize.CloudAuth) (summarize.Summarizer, error) {
+	s.newSummarizer = func(*config.Config) (summarize.Summarizer, error) {
 		return nil, &summarize.Error{Kind: summarize.KindNotReady, Message: "Ollama isn't running."}
 	}
 	s.cfg.Soniox.APIKey = "sk-test"

@@ -2,7 +2,6 @@ import i18next from "i18next"
 import { useState } from "react"
 
 import { ApiError, findFlows, RefineError, type MeetingAnalysis } from "@/lib/api"
-import { formatDateTime } from "@/lib/format"
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err))
 /** Ends with exactly one period, so a next step can follow. */
@@ -10,22 +9,15 @@ const sentence = (s: string) => `${s.replace(/[.\s]+$/, "")}.`
 
 /** A flows-pass failure in plain words, by kind like the summary errors
  *  (MeetingDetail's refineErrorText), worded for this pass: the server's
- *  summary_not_ready message already says why (e.g. CatchM Cloud can't
- *  find flows yet), so it isn't prefixed with "Summaries aren't set up". */
+ *  summary_not_ready message already says why, so it isn't prefixed with "Summaries aren't set up". */
 function findFlowsErrorText(err: unknown): string {
   const raw = errorText(err)
   if (err instanceof RefineError) {
     switch (err.kind) {
       case "summary_not_ready":
         return i18next.t("insights.flowsNotReady", { reason: sentence(raw) })
-      case "quota_exceeded": {
-        const after = err.reset_at ? formatDateTime(err.reset_at) : i18next.t("meetingDetail.tomorrow")
-        return i18next.t("insights.flowsQuota", { after })
-      }
       case "summary_failed":
         return i18next.t("insights.flowsFailed")
-      case "consent_required":
-        return sentence(raw)
     }
   }
   if (err instanceof ApiError && err.status === 404) return i18next.t("meetingDetail.refineGone")
@@ -68,7 +60,7 @@ export function useFindFlows(meetingId: string, onResult: (r: MeetingAnalysis) =
       })
       .catch((err: unknown) => {
         setError(findFlowsErrorText(err))
-        setNeedsSetup(err instanceof RefineError && (err.kind === "summary_not_ready" || err.kind === "quota_exceeded"))
+        setNeedsSetup(err instanceof RefineError && err.kind === "summary_not_ready")
       })
       .finally(() => setPending(false))
   }
