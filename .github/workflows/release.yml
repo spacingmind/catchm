@@ -250,9 +250,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Written by hand when there's something users must know;
+          # GitHub's list of pull requests follows either way.
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          [ -f "$notes" ] || { notes=/tmp/notes.md; echo "See release notes below." > "$notes"; }
           gh release create "${GITHUB_REF_NAME}" \
             --title "CatchM ${GITHUB_REF_NAME}" \
-            --notes "See release notes below." \
+            --notes-file "$notes" \
             --generate-notes \
             files/catchm-desktop-amd64-installer.exe \
             files/catchm-desktop-amd64-installer.exe.sha256 \
@@ -291,6 +295,7 @@ jobs:
               tag_name: $tag_name,
               name: $name,
               body: $meta.body,
+              html_url: $meta.html_url,
               published_at: $meta.published_at,
               assets: [
                 {name: "catchm-desktop-amd64-installer.exe", size: $installer_size},
