@@ -181,3 +181,12 @@ jobs:
           # commit, not a tag object (v0.2.1: "remote rejected ... (failed)").
           git push origin "v$VERSION^{commit}:refs/heads/master"
           echo "master fast-forwarded to v$VERSION"
+
+      # The website reads the download links when it's built, and the last
+      # build was before this release (v0.9.0's page offered v0.8.2).
+      - name: Update the website
+        if: inputs.dry_run == false
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref develop -f version="$VERSION"
